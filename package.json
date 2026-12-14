@@ -1,6 +1,6 @@
 {
   "name": "dsh-chat",
-  "version": "0.1.0-rc.44",
+  "version": "0.1.0-rc.46",
   "description": "Web group chat for local and woven DeepSeek Harness sessions.",
   "type": "module",
   "main": "./lib/index.js",
@@ -87,7 +87,6 @@
     "@deepseek-ai/dsh-tools": ">=0.1.0-rc.7 <0.3.0",
     "@deepseek-ai/dsh-typert-protocol": ">=0.1.0-rc.7 <0.3.0",
     "dsh-bridge": ">=0.1.0-rc.14",
-    "dsh-weave": ">=0.1.0-rc.19",
     "@deepseek-ai/schemastery": "^3.18.1"
   },
   "devDependencies": {

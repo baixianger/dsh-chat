@@ -1,5 +1,13 @@
 # Releases
 
+## 0.1.0-rc.46 · 2026-12-15 (published)
+
+Remove the member-selection helper line ("Select one or more online members…" / 点击在线成员可多选…) and its "Clear selection" control from the room composer. The stale-selection warning still appears when a chosen member leaves.
+
+## 0.1.0-rc.45 · 2026-12-14 (published)
+
+Remove the `dsh-weave` peer dependency: Chat has shipped its own transport since rc.43 and `dshWeave` is optional. An installed dsh-weave is still reused when present. No runtime change for hosts that already satisfy the service.
+
 ## 0.1.0-rc.44 · 2026-12-14 (development)
 
 Optional webhook targets: when dsh-webhooks is installed, Chat registers its local room members as a `room-member` target provider. Chat never imports the webhook plugin and is unchanged without it; remote members are deliberately not offered yet. See ADR-0002.
