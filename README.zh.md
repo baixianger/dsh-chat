@@ -25,6 +25,8 @@
 
 ## 快速开始
 
+使用多设备副本见 [分布式 Team、线路与存储维护](docs/TEAMS.md)。普通房间不自动迁移；两端需使用同代插件。
+
 ```bash
 dsh plugin --profile web add dsh-bridge@latest dsh-chat@latest
 dsh web

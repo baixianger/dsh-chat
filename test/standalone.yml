@@ -1,0 +1,3 @@
+- insert:
+    - id: chat-standalone-probe
+      name: ./standalone-probe.mjs

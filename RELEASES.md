@@ -1,5 +1,65 @@
 # Releases
 
+## 0.1.0-rc.44 · 2026-12-14 (development)
+
+Optional webhook targets: when dsh-webhooks is installed, Chat registers its local room members as a `room-member` target provider. Chat never imports the webhook plugin and is unchanged without it; remote members are deliberately not offered yet. See ADR-0002.
+
+## 0.1.0-rc.43 · 2026-12-14 (development)
+
+DSH `>=0.3.0-rc.1 <0.3.0`. Rooms is self-contained: the device transport (discovery, signed pairing, LAN/Tailscale direct, Iroh fallback) now ships inside dsh-chat and starts automatically when no `dshWeave` service exists. An installed dsh-weave still wins and is never started twice. The embedded copy registers no `weave_*` tools, so the Chat tool surface is unchanged. New dependencies: `@number0/iroh`, `dns-packet`.
+
+The TeamAgent and SuperAgent presets now describe their role, so the agent-preset picker and settings card no longer show the "No description" placeholder for them. A regression test reads the shipped composition directly.
+
+## 0.1.0-rc.42 · 2026-12-14 (development)
+
+The group panel no longer depends on the DSH Workspace navigator to mount. On a host without it, opening a bound session explains the gap instead of failing to load Rooms.
+
+The roster can show the TeamAgent's bound session and workspace even when portraits fail to load. One avatar preview at a time; Escape cancels the preview before dismissing the panel. SuperAgent profile hints distinguish local preferences from human message snapshots.
+
+DSH `>=0.3.0-rc.1 <0.3.0`, Weave rc.20. Offline Jonna portraits for humans and managers, Jonna Kids for members. Pick or shuffle in the device profile and group roster. Agent choices are private device preferences; human message snapshots are unchanged. No wire format change.
+
+## 0.1.0-rc.41 · 2026-12-13 (development)
+
+Compact group panels now occupy the thread area without unmounting its draft. Opening a panel focuses its close button; Escape outside editing controls closes it and restores focus to the selected rail button.
+
+Remote grants now require a persisted non-manager session header, including when restoring saved grants. TeamAgent and SuperAgent remain private after detachment. Revocation still works when the native registry is unavailable.
+
+DSH 0.3.0-rc.1 (peers below 0.3.0), Weave rc.20. Owner-only Team identity and handoff records backed by native Storage Domain. Disabled until explicitly configured. No automatic task creation or model calls.
+
+TeamAgent and SuperAgent presets, native session creation and archival, host-only activity projection and owner-selected summary snapshots. Sharing writes a durable inbox entry; it does not subscribe the recipient to later changes or erase previous deliveries.
+
+Owner-local task calendar: absolute deadlines, role assignment, dependency checks, evidence and explicit acceptance. Dated tasks alone never schedule work. Team handoffs include up to 20 open items, while supervisor summaries expose counts only for tasks.
+
+Collapsible room-side navigation now exposes members, calendar, tasks, team management and settings. Bound local sessions open through DSH UI Workspace, remote sessions through the permission-scoped Rooms view. No new global sidebar entry or message composer changes.
+
+Member detail shows session status and local role names. A dedicated owner-only roster projection omits duties and project contents, and distinguishes unbound roles from active members.
+
+Managers also open from team settings, with a fresh local archive check. Task filtering separates unconfirmed delivery from receipt. Oversized remote payloads fail before a dispatch is reserved so the owner can still edit them.
+
+Manage team inside the group calendar: edit local memory and roles, explicitly choose a workspace for a manager session, send a handoff, share this group's summary once, or separately approve a recurring review. Opening the panel never starts an agent.
+
+Owner-confirmed task dispatch targets one current member via Bridge or paired direct send. No automatic resend after uncertain delivery. Acknowledgement is not pickup, completion or acceptance. Cancellation is local bookkeeping only.
+
+Explicit local role invitation creates a standard DSH session in a selected workspace. Roles survive archive; a replacement requires another approval. Remote machines cannot invoke this creation endpoint. Room membership and session creation are separate writes; check the workspace and roster before retrying after an interrupted invitation.
+
+Opt-in periodic reviews use the native Schedule service targeting a private TeamAgent. A separate owner confirmation is required. Archive pauses future occurrences, not already admitted turns. An uncertain create is never retried automatically; stop to reconcile before enabling again. Existing DSH automations outlive plugin unload.
+
+## 0.1.0-rc.40 · 2026-12-13 (development)
+
+Rooms → More separates pairing, local permissions and network settings. Device-wide direct access ceiling and invitation controls preserve explicit session grants. Target DSH 0.3.0-rc.1 (host peers below 0.3.0), Weave rc.20 for guarded direct delivery. No new grants on upgrade.
+
+## 0.1.0-rc.39 · 2026-12-13 (development)
+
+Rooms: in-row device settings, modal pairing and bottom profile action. Group messages include a device label for people and stable offline avatars for agents. The composer and native Workspace stay unchanged. Target DSH 0.3.0-rc.1 (host peers below 0.3.0), Weave rc.19. Upgrade all Team replicas together: rc.38 rejects new signed fields. Existing messages remain readable.
+
+## 0.1.0-rc.38 · 2026-12-13 (development)
+
+Optional SQLite Teams, signed membership, incremental replication, explicit per-device history and route settings in Rooms. Requires Node ≥22.13 and Weave rc.19 for distributed use. Target DSH 0.3.0-rc.1 (host peers capped below 0.3.0). Legacy rooms stay on their original protocol unless explicitly upgraded. Back up before upgrading; old versions cannot read Teams.
+
+## 0.1.0-rc.37 · 2026-12-13 (development)
+
+Rooms now groups paired devices, shared workspaces and sessions beside chats, without replacing the native Workspace. Pair by exchanging Weave tickets and explicitly grant each local session read or send access. Target: DSH Web 0.3.0-rc.1 with Weave 0.1.0-rc.17 or newer on both hosts. Older installations must upgrade before using remote access. No automatic sharing of existing sessions.
+
 ## 0.1.0-rc.36 · 2026-09-14
 
 Restore startup without optional Weave; persist room sessions across cold restarts; propagate cancellation across tools, routes and remote waits; refine bilingual room/member UI.

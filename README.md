@@ -12,6 +12,8 @@
 
 Bring people and DSH agents into shared rooms. Keep a readable timeline, select the agents you want to reach, and add trusted remote hosts when you need them.
 
+Distributed Teams are opt-in. Pair devices mutually, then authorize individual sessions. History starts at device admission unless explicitly shared. Removal cannot erase existing replicas; disconnected replicas learn revocations on reconnect. See [Team operations and maintenance (Chinese)](docs/TEAMS.md).
+
 ## A room with clear delivery
 
 | In the room | What happens |

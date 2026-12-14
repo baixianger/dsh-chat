@@ -50,6 +50,7 @@ test("the room route is published as a Fetch route under /api", async () => {
     effect(callback) { const dispose = callback(); effects.push(dispose); return dispose; },
     inject(deps, callback) {
       calls.injected.push([...deps]);
+      if (deps.some(name => !services[name])) return;
       // Model the real contract: a callback reads only the services it declared,
       // while the framework methods every ctx carries (effect, on) stay
       // available. Handing it every service is how the undeclared
@@ -68,7 +69,7 @@ test("the room route is published as a Fetch route under /api", async () => {
     for (const tool of calls.tools) await assert.rejects(tool.execute({ name: "Cancelled", room: "anything", sessionId: "peer", text: "test" }, { signal, agent: { session: { id: "owner" } } }), /stop tool/);
     assert.equal(calls.tools.length, 4);
 
-    assert.deepEqual(calls.injected, [["connection"]], "the route declares its connection dependency, never reads it as an ambient property");
+    assert.deepEqual(calls.injected, [["dshWebhooks"],["storageDomain"],["connection"]], "storage stays optional, the route declares its connection dependency, and the webhook target provider is optional and absent here");
     // The room UI's transport is a Fetch route under `/api` — the single path
     // this deployment mounts and fences — not a per-plugin RPC channel.
     assert.deepEqual(calls.routes.map((route) => [route.path, route.methods, route.requestBody]), [

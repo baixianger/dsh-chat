@@ -2,102 +2,633 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-test("client renders rooms in native Chat and takes over only their composer", async () => {
+const requireClient = react => id => {
+  if (id === "react") return react;
+  assert.equal(id, "@deepseek-ai/dsh-client-ui-primitives/client");
+  return { StateDot: "dot", MarkdownText: "markdown", UserMessageBubble: "bubble" };
+};
+
+test("client contributes a left-rail rooms panel instead of hijacking a session", async () => {
   let plugin;
-  globalThis.window = { __ModuleLoader__: { load(entry) { plugin = entry.factory((id) => {
-    assert.equal(id, "react");
-    return { createElement() {}, useState() {}, useCallback() {}, useEffect() {} };
-  }); } } };
-  try {
-    await import(`../lib/client.js?test=${Date.now()}`);
-  } finally {
-    delete globalThis.window;
-  }
+  globalThis.window = { __ModuleLoader__: { load(entry) { plugin = entry.factory(requireClient({})); } } };
+  try { await import(`../lib/client.js?test=${Date.now()}`); } finally { delete globalThis.window; }
+  assert.equal(plugin.inject.includes("slots"), true);
   assert.equal(plugin.inject.includes("workspaces"), true);
-  assert.equal(plugin.inject.includes("uiConversation"), true);
-  assert.equal(plugin.inject.includes("conversationEvents"), false);
+  assert.equal(plugin.inject.includes("uiConversation"), false, "no session-scoped conversation contribution remains");
+  assert.equal(plugin.inject.includes("uiWorkspace"), true, "the panel needs the native navigator to open bound sessions");
   const registrations = [];
   const disposed = [];
-  const effectDisposers = [];
-  let definition;
-  let chatView;
-  let bindingThrows = false;
+  let cleanup;
   plugin.apply({
     connection: {},
-    locale: { register: () => () => {}, bind: () => (key) => ({ mention: "Mention", idle: "Idle" })[key] ?? key },
-    effect(callback) { const dispose = callback(); effectDisposers.push(dispose); return dispose; },
-    uiConversation: {
-      events: { register(value) { definition = value; return () => disposed.push("definition"); } },
-      binding(sessionId) {
-        if (bindingThrows) throw new Error(`uiConversation.binding: unknown session "${sessionId}"`);
-        return { target: () => ({ getSnapshot: () => chatView }) };
-      }
-    },
+    locale: { register: () => () => {}, bind: () => (key) => key },
+    sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
+    workspaces: { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } },
+    effect: (callback) => { cleanup = callback(); },
     slots: {
       inject(name, mount) { mount(); return () => disposed.push(name); },
       register(options, component) { registrations.push({ options, component }); }
     }
   });
-  assert.equal(effectDisposers.length, 4, "styles, locale, definition and slots are Fiber-owned");
-  effectDisposers[3]();
-  assert.deepEqual(disposed, ["conversation.chat.node", "conversation.composer"]);
-  assert.equal(registrations.some(({ options }) => options.name === "conversation.view"), false);
-  assert.equal(registrations.some(({ options }) => options.name === "conversation.chat.node" && options.key === "dsh-chat-room"), true);
-  const composer = registrations.find(({ options }) => options.name === "conversation.composer");
-  assert.ok(composer);
-  chatView = { nodes: [{ kind: "dsh-chat-room", data: { roomId: "room-2", name: "Native" } }] };
-  assert.deepEqual(composer.options.select({ sessionId: "session-native" }), { roomId: "room-2", name: "Native" });
-  chatView = { nodes: [] };
-  bindingThrows = true;
-  assert.deepEqual(
-    composer.options.select({ sessionId: "session-legacy", session: { chat: { nodes: { values: () => [{ kind: "dsh-chat-room", data: { roomId: "room-3", name: "Legacy" } }] } } } }),
-    { roomId: "room-3", name: "Legacy" }
-  );
-  bindingThrows = false;
-  assert.deepEqual(composer.options.select({ sessionId: "dsh-chat-room-v3-room-before-target" }), { roomId: "room-before-target", name: "roomMessages" }, "a room must claim its composer before the Chat target activates");
-  assert.equal(composer.options.select({ session: { chat: { nodes: { values: () => [] } } } }), null);
-  assert.deepEqual(composer.options.select({ session: { chat: { nodes: { values: () => [{ kind: "dsh-chat-room", data: { roomId: "room-1", name: "Release" } }] } } } }), { roomId: "room-1", name: "Release" });
-  const event = { type: "chat/room-link", seq: 1, data: { roomId: "room-1", name: "Release", remote: false } };
-  const match = { event, location: { kind: "turn", turn: 0 } };
-  const state = definition.start({}, match);
-  assert.equal(definition.publication(match), "immediate");
-  const node = definition.buildViewNode({ key: "dsh-chat-room:room-1", id: "room-1", start: match, state });
-  assert.equal(node.kind, "dsh-chat-room");
-  assert.equal(node.data.name, "Release");
+  const rail = registrations.find(({ options }) => options.name === "sidebar.panellist");
+  const page = registrations.find(({ options }) => options.name === "main");
+  assert.equal(rail.options.id, "dsh-chat-rooms");
+  assert.equal(page.options.key, "dsh-chat-rooms", "the rail icon and its page share one identity");
+  assert.equal(registrations.some(({ options }) => options.name.startsWith("conversation.")), false);
+  cleanup();
+  assert.deepEqual(disposed, ["sidebar.panellist", "main"]);
 });
 
-test("room controls follow the DSH Settings token contract", async () => {
+test("rooms UI stays on DSH theme tokens", async () => {
   const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
-  assert.match(source, /className: "dshChatControl"/);
   assert.match(source, /--dsw-alias-border-l2/);
   assert.match(source, /--dsw-alias-label-primary/);
-  assert.match(source, /--dsw-alias-state-business-primary/);
-  assert.match(source, /color-mix\(in srgb/);
+  assert.match(source, /--dsw-alias-bg-layer-2/);
+  assert.match(source, /--dsw-alias-button-primary-fill/);
   assert.doesNotMatch(source, /zGbnIq_|qSYn7G_|At1oFq_/);
 });
 
-test("remote rooms render cached history before entering long polling", async () => {
-  const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
-  assert.match(source, /let firstRead = true/);
-  assert.match(source, /room\.remote && !firstRead \? 25_000 : 0/);
-  assert.match(source, /firstRead = false/);
+test("the rooms page lists rooms through the host's /api route", async () => {
+  const react = fakeReact();
+  let plugin;
+  globalThis.window = { __ModuleLoader__: { load(entry) { plugin = entry.factory(requireClient(react)); } } };
+  try { await import(`../lib/client.js?test=${Date.now()}`); } finally { delete globalThis.window; }
+  const registrations = [];
+  const previousFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (path, init) => {
+    seen.push({ path, body: JSON.parse(init.body) });
+    return { ok: true, status: 200, json: async () => ({ ok: true, value: [{ id: "room-1", name: "Release", members: [{ kind: "session", sessionId: "session-2", alias: "Peer", state: "idle" }] }] }) };
+  };
+  let rendered;
+  try {
+    plugin.apply({
+      connection: {},
+      locale: { register: () => () => {}, bind: () => (key) => key },
+      sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
+      workspaces: { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } },
+      effect: (callback) => callback(),
+      slots: { inject: (_name, mount) => (mount(), () => {}), register(options, component) { registrations.push({ options, component }); } }
+    });
+    const page = registrations.find(({ options }) => options.name === "main");
+    rendered = react.render(page.component, {});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(seen[0].path, "/api/dsh-chat");
+    assert.deepEqual(seen[0].body, { endpoint: "listRooms", args: {} });
+    const next = react.render(page.component, {});
+    assert.ok(findByAriaLabel(next.tree, "Release"), "room rows render after the first read");
+  } finally {
+    rendered?.unmount();
+    if (previousFetch === undefined) delete globalThis.fetch; else globalThis.fetch = previousFetch;
+  }
 });
 
-test("room chat hides ordinary agent nodes injected into its container session", async () => {
-  const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
-  assert.match(source, /data-dsh-chat-room-timeline/);
-  assert.match(source, /\[data-slot="conversation\.chat\.node"\]/);
-  assert.match(source, /> \*:not\(:has\(\[data-dsh-chat-room-timeline\]\)\) \{ display: none !important; \}/);
+function nodes(tree) {
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  if (!tree?.type) return [];
+  return [tree, ...nodes(tree.children)];
+}
+
+async function harness(t) {
+  let react = fakeReact(), plugin, page;
+  const requests = [], original = globalThis.fetch, opened=[], archivedSessionIds=[];
+  const members = [
+    { kind: "session", sessionId: "same", alias: "Alice", state: "idle" },
+    { kind: "remote", hostId: "mac", sessionId: "same", alias: "Alice", state: "running" },
+    { kind: "session", sessionId: "other", alias: "Bob", state: "offline" }
+  ];
+  const responses = {
+    listRooms: [{ id: "one", name: "One", members }], messages: [],
+    localPolicy: { direct: "send", invites: true }, status: { relayMode: "default", peerCount: 2 },
+    endpoints: { endpoints: [{ hostId: "mac" }, { hostId: "cold", state: "offline" }] },
+    remoteSessions: [{ hostId: "mac", hostName: "Mini", workspaces: [{ id: "w", title: "Project", sessions: [{ id: "same", title: "Remote", access: "send" }] }] }],
+    remoteHistory: { canSend: true, messages: [{ role: "user", text: "hello" }, { role: "assistant", text: "response" }] },
+    pairCode: { code: "fixture", hostId: "1".repeat(64) }, routes: { lan: false, tailscale: false, bonjour: false, local: [], discovered: [] }, sessionGrants: [], setSessionGrant: []
+  };
+  globalThis.window = { __ModuleLoader__: { load(entry) { plugin = entry.factory(requireClient(new Proxy({}, { get: (_, key) => react[key] }))); } } };
+  try { await import(`../lib/client.js?fixture=${Math.random()}`); } finally { delete globalThis.window; }
+  globalThis.fetch = async (path, init) => {
+    const body = JSON.parse(init.body); requests.push({ path, ...body });
+    return { ok: true, json: async () => ({ ok: true, value: responses[body.endpoint] }) };
+  };
+  plugin.apply({ uiWorkspace:{openSession:id=>opened.push(id)}, locale: { register() {}, bind: () => key => key }, sessions: { list: { getSnapshot: () => ({ byId: { same: { id: "same", title: "Alice" } } }) } },
+    workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: "w", title: "Local", sessionIds: ["same"] }], archivedSessionIds }) } },
+    effect: fn => fn(), slots: { inject: (_, fn) => fn(), register: (options, component) => { if (options.name === "main") page = component; } } });
+  const mount = (component, props) => {
+    const instance = fakeReact(); let view;
+    t.after(() => view?.unmount());
+    return () => { react = instance; view = instance.render(component, props); return view.tree; };
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const render = mount(page, {});
+  render(); await new Promise(resolve => setImmediate(resolve));
+  const child = (name, parent = render) => { const el = nodes(parent()).find(n => n.type.name === name); assert.ok(el, name); return mount(el.type, el.props); };
+  return { render, child, requests, responses, members, opened, archivedSessionIds };
+}
+
+test('group rail opens matching native and remote sessions without same-id fallback or eager history',async t=>{
+  const {child,requests,opened,render,responses}=await harness(t);
+  responses.teamRoles=[{id:'one',name:'Local reviewer',sessionId:'same'},{id:'two',name:'Vacant QA',sessionId:null}];
+  const chat=child('RoomChat');
+  findByAriaLabel(chat(),'members').props.onClick();
+  const pane=child('MemberPane',chat);
+  pane();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(nodes(pane()).filter(n=>n.children.includes('Local reviewer')).length,1);
+  assert.ok(nodes(pane()).some(n=>n.children.includes('roleAwaiting: Vacant QA')));
+  assert.ok(!requests.some(r=>r.endpoint==='teamState'));
+  const buttons=nodes(pane()).filter(n=>n.type==='button'&&n.children.includes('openBound'));
+  assert.equal(buttons.length,2);
+  assert.ok(!requests.some(r=>r.endpoint==='remoteHistory'));
+  buttons[0].props.onClick();assert.deepEqual(opened,['same']);
+  buttons[1].props.onClick();assert.deepEqual(opened,['same']);
+  const target=nodes(render()).find(n=>n.type.name==='DirectSession');
+  assert.equal(target.props.host.hostId,'mac');assert.equal(target.props.session.id,'same');
+  findByAriaLabel(chat(),'members').props.onClick();
+  assert.ok(!nodes(chat()).some(n=>n.type.name==='MemberPane'));
 });
 
-test("composer delivers only structured mentions selected from the member list", async () => {
-  const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
-  assert.match(source, /const mentions = \[\.\.\.new Set\(selected\)\]/);
-  assert.doesNotMatch(source, /draft\.matchAll/);
-  assert.doesNotMatch(source, /lowerDraft\.includes/);
-  assert.match(source, /t\("mention"\)/);
-  assert.match(source, /background: stateColor\(state\)/);
-  assert.match(source, /runtimeState\(member\) !== "archived"/);
+test('manager navigation rechecks the local registry at click time and never recreates archived sessions',async t=>{
+  const {child,requests,opened,responses,archivedSessionIds}=await harness(t);
+  responses.teamState={roomId:'one',revision:7,name:'Manager',summary:'',decisions:'',roles:[],tasks:[],runtime:'same'};
+  responses.supervisorState={runtime:'missing',revision:1};
+  const chat=child('RoomChat');
+  findByAriaLabel(chat(),'projectManage').props.onClick();
+  const calendar=child('TeamCalendar',chat);calendar();await new Promise(resolve=>setImmediate(resolve));
+  const panel=child('TeamManagement',calendar);panel();await new Promise(resolve=>setImmediate(resolve));
+  const buttons=nodes(panel()).filter(n=>n.type==='button'&&n.children.includes('openBound'));
+  assert.equal(buttons.length,2);
+  buttons[0].props.onClick();archivedSessionIds.push('same');buttons[0].props.onClick();buttons[1].props.onClick();
+  assert.deepEqual(opened,['same']);
+  assert.ok(!requests.some(r=>r.endpoint.startsWith('create')));
+});
+
+test('task status filter does not count unconfirmed delivery as receipt',async t=>{
+  const {child,responses}=await harness(t);
+  const chat=child('RoomChat');
+  responses.teamState={revision:1,roles:[],tasks:[true,false].map((acknowledged,i)=>({id:String(i),title:`Task ${i}`,requires:[],status:'dispatched',dispatch:{acknowledged,recipient:'session:a'},dueAt:null}))};
+  findByAriaLabel(chat(),'groupTasks').props.onClick();
+  const tasks=child('TeamCalendar',chat);tasks();await new Promise(resolve=>setImmediate(resolve));
+  const select=nodes(tasks()).find(n=>n.type==='select');
+  for(const [value,title] of [['dispatched','Task 0'],['unconfirmed','Task 1']]){
+    select.props.onChange({target:{value}});
+    assert.deepEqual(nodes(tasks()).filter(n=>n.type==='bdi').map(n=>n.children[0]),[title]);
+  }
+});
+
+test('calendar stays inside the owned room, reads on demand and writes only the selected task revision',async t=>{
+  const {child,requests,responses}=await harness(t);
+  const render=child('RoomChat');
+  const entry=findByAriaLabel(render(),'agenda');
+  assert.ok(entry);assert.ok(!requests.some(r=>r.endpoint==='teamState'));
+  responses.teamState={revision:3,roles:[],tasks:[{id:'a',title:'Review',requires:[],status:'planned',dueAt:null}]};
+  responses.updateTeamTask={...responses.teamState,revision:4,tasks:[]};
+  entry.props.onClick();
+  const calendar=child('TeamCalendar',render);
+  calendar();await new Promise(resolve=>setImmediate(resolve));
+  const buttons=()=>nodes(calendar()).filter(n=>n.type==='button');
+  assert.equal(buttons().filter(n=>n.children.some(c=>c?.type==='b')).length,7);
+  await buttons().find(n=>n.children.includes('moveWorking')).props.onClick();
+  assert.deepEqual(requests.find(r=>r.endpoint==='updateTeamTask').args,{roomId:'one',expectedRevision:3,action:{type:'transition',id:'a',status:'working',note:''}});
+  assert.ok(!requests.some(r=>r.endpoint==='setTeamCoordination'));
+  responses.listRooms[0].hostId='foreign';
+  assert.ok(!findByAriaLabel(render(),'agenda'));
+});
+
+test('manager panel is read-only on open, uses explicit workspace and limits summary sharing to one revision',async t=>{
+  const {child,requests,responses}=await harness(t);
+  const render=child('RoomChat');
+  responses.teamState={roomId:'one',revision:7,name:'Echo',summary:'Project',decisions:'local',roles:[],tasks:[],runtime:'a'};
+  responses.teamCoordination={status:'off'};
+  responses.teamProgress={turns:2};
+  responses.supervisorState=null;
+  responses.createSupervisor={runtime:'super',revision:4};
+  findByAriaLabel(render(),'projectManage').props.onClick();
+  const calendar=child('TeamCalendar',render);
+  calendar();await new Promise(resolve=>setImmediate(resolve));
+  const btn=(view,key)=>nodes(view()).find(n=>n.type==='button'&&n.children.includes(key));
+  const panel=child('TeamManagement',calendar);
+  panel();await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(!requests.some(r=>['createSupervisor','createTeamRuntime','injectTeamSnapshot','setTeamCoordination','shareSummaries'].includes(r.endpoint)));
+  assert.equal(btn(panel,'superNew').props.disabled,true);
+  nodes(panel()).find(n=>n.type==='select').props.onChange({target:{value:'w'}});
+  assert.equal(btn(panel,'superNew').props.disabled,false);
+  await btn(panel,'superNew').props.onClick();
+  assert.deepEqual(requests.at(-1).args,{workspaceId:'w',expectedRevision:0});
+  await btn(panel,'superShare').props.onClick();
+  assert.deepEqual(requests.at(-1).args,{expectedRevision:4,projects:[{roomId:'one',revision:7}]});
+  const approval=nodes(panel()).find(n=>n.props?.name==='approval');
+  assert.equal(approval.props.required,true); assert.ok(!approval.props.defaultChecked);
+  btn(panel,'projectAdd').props.onClick();
+  assert.equal(btn(panel,'superShare').props.disabled,true);
+  assert.equal(btn(panel,'managerInject').props.disabled,true);
+  assert.equal(btn(panel,'managerStart').props.disabled,true);
+  btn(panel,'projectUndo').props.onClick();
+  await btn(panel,'managerInject').props.onClick();
+  assert.deepEqual(requests.at(-1).args,{roomId:'one',expectedRevision:7});
+  assert.ok(!requests.some(r=>r.endpoint==='setTeamCoordination'));
+});
+
+test("badge selection is a set of member references, independent of all draft text", async t => {
+  const { child, requests, members } = await harness(t);
+  const render = child("RoomChat");
+  const badges = () => nodes(findByAriaLabel(render(), "mentionSession")).filter(n => n.type === "button");
+  const submit = text => {
+    findByAriaLabel(render(), "message").props.onChange({ target: { value: text } });
+    return nodes(render()).find(n => n.type === "form").props.onSubmit({ preventDefault() {} });
+  };
+  const sent = () => requests.filter(r => r.endpoint === "send").map(r => r.args.request.mentions);
+  assert.equal(badges()[2].props.disabled, true);
+  await submit("@Alice @Bob @all");
+  badges()[0].props.onClick(); badges()[1].props.onClick();
+  assert.equal(badges()[1].props["aria-pressed"], true);
+  await submit("no names here");
+  badges()[0].props.onClick(); badges()[1].props.onClick(); badges()[0].props.onClick();
+  members[1].state = "offline";
+  await submit("must not go to anyone");
+  members[1].state = "idle";
+  await submit("@Bob");
+  assert.deepEqual(sent(), [[], ["session:same", "remote:mac:same"], ["remote:mac:same"]]);
+});
+
+test("device selection scopes history and sends to the remote host, without a local session binding", async t => {
+  const { render, child, requests, responses } = await harness(t);
+  assert.ok(findByAriaLabel(render(), "One"));
+  assert.ok(nodes(render()).some(n => n.children.includes("cold")));
+  assert.ok(!requests.some(r => ["pairCode", "ticket", "routes"].includes(r.endpoint)));
+  findByAriaLabel(render(), "Remote").props.onClick();
+  const direct = child("DirectSession"); direct(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(nodes(direct()).filter(n => ["bubble", "markdown"].includes(n.type)).map(n => n.type), ["bubble", "markdown"]);
+  findByAriaLabel(direct(), "message").props.onChange({ target: { value: "send" } });
+  nodes(direct()).find(n => n.type === "form").props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(requests.find(r => r.endpoint === "remoteSend").args, { hostId: "mac", sessionId: "same", text: "send" });
+  responses.remoteHistory.canSend = false;
+  assert.equal(findByAriaLabel(direct(), "message"), undefined);
+});
+
+test("pairing accepts a legacy ticket via Weave; grants are scoped to one device", async t => {
+  const { render, child, requests } = await harness(t);
+  findByAriaLabel(render(), "more").props.onClick();
+  findByAriaLabel(render(), "pair").props.onClick();
+  const pair = child("DeviceSettings"); pair(); await new Promise(resolve => setImmediate(resolve));
+  nodes(pair()).find(n => n.type === "textarea" && !n.props.readOnly).props.onChange({ target: { value: "peer-ticket" } });
+  await nodes(pair()).find(n => n.type === "button" && n.children.includes("trust")).props.onClick();
+  assert.deepEqual(requests.find(r => r.endpoint === "trust"), { path: "/api/dsh-weave", endpoint: "trust", args: { ticket: "peer-ticket" } });
+  findByAriaLabel(render(), "deviceSettings: Mini · mac").props.onClick();
+  const config = child("DeviceSettings"); config(); await new Promise(resolve => setImmediate(resolve));
+  nodes(config()).find(n => n.type === "select").props.onChange({ target: { value: "read" } });
+  assert.deepEqual(requests.find(r => r.endpoint === "setSessionGrant").args, { hostId: "mac", sessionId: "same", access: "read" });
+});
+
+const button = (render, label) => nodes(render()).find(n => n.type === "button" && n.children.includes(label));
+const field = value => ({ target: { value } });
+const check = checked => ({ target: { checked } });
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+async function openDevice({ render, child }, key = "pair") {
+  if (key === "pair") findByAriaLabel(render(), "more").props.onClick();
+  findByAriaLabel(render(), key).props.onClick();
+  const view = child("DeviceSettings"); view(); await settle();
+  return view;
+}
+
+test("each device has a sibling gear and expands directly into workspaces; More and profile stay outside the scroll list", async t => {
+  const { render } = await harness(t);
+  const page = render();
+  const list = nodes(page).find(n => n.props.className === "dshChatRoomsList");
+  const groups = nodes(list).filter(n => n.props.className === "dshChatDeviceGroup");
+  assert.equal(groups.length, 2);
+  for (const group of groups) {
+    const [gear, details] = group.children;
+    assert.equal(gear.type, "button");
+    assert.equal(gear.props["aria-haspopup"], "dialog");
+    assert.equal(details.type, "details");
+    const summary = details.children[0];
+    assert.equal(summary.type, "summary");
+    assert.ok(!nodes(summary).some(n => n.type === "button"));
+  }
+  assert.equal(groups[0].children[1].children[1][0].type, "details");
+  const footer = nodes(page).find(n => n.props.className === "dshChatRoomsFoot");
+  assert.equal(findByAriaLabel(list, "pair"), undefined);
+  assert.equal(findByAriaLabel(footer, "pair"), undefined);
+  assert.equal(findByAriaLabel(footer, "more").props["aria-expanded"],false);
+  assert.ok(nodes(footer).some(n => n.type.name === "ProfileButton"));
+});
+
+test("More menu supports keyboard navigation, Escape and outside dismissal", async t => {
+  const {render} = await harness(t);
+  const more = () => findByAriaLabel(render(), "more");
+  const trigger = more();
+  const events = [], listeners = {};
+  trigger.props.ref.current = { focus() { events.push('trigger'); }, contains: () => false };
+  const entries = [0,1,2].map(i => ({ focus() { events.push(i); } }));
+  const panel = { children: entries, firstElementChild: entries[0], lastElementChild: entries[2], contains: el => entries.includes(el),
+    ownerDocument: { addEventListener(type, cb) { listeners[type]=cb; }, removeEventListener() {} } };
+  const key = (key,target) => ({key,target,currentTarget:panel,preventDefault(){},stopPropagation(){}});
+  trigger.props.onKeyDown(key('ArrowUp'));
+  const menu = () => nodes(render()).find(n=>n.props.role==='menu');
+  const opened = menu();
+  assert.deepEqual(nodes(opened).filter(n=>n.props.role==='menuitem').map(n=>n.props['aria-label']),['pair','localPermissionsTitle','networkTitle']);
+  // The fake renderer does not mount DOM nodes. Attach the stub and reopen.
+  opened.props.ref.current = panel;
+  more().props.onClick();
+  more().props.onKeyDown(key('ArrowUp'));
+  const nav = menu().props.onKeyDown;
+  nav(key('ArrowDown', entries[2])); nav(key('ArrowUp', entries[0])); nav(key('Home', entries[2])); nav(key('End',entries[0]));
+  listeners.keydown(key('Escape'));
+  assert.deepEqual(events,[2,0,2,0,2,'trigger']);
+  assert.equal(menu(),undefined);
+  more().props.onClick(); assert.ok(menu());
+  listeners.pointerdown({target:entries[1]}); assert.ok(menu());
+  listeners.pointerdown({target:{}}); assert.equal(menu(),undefined);
+});
+
+test('local policy saves only on submit, and the device grant editor explains the global ceiling', async t => {
+  const fixture = await harness(t);
+  const {render, child, requests, responses} = fixture;
+  findByAriaLabel(render(), 'more').props.onClick();
+  findByAriaLabel(render(), 'localPermissionsTitle').props.onClick();
+  const edit = child('LocalPermissions'); edit(); await settle();
+  assert.deepEqual(requests.find(r=>r.endpoint==='localPolicy'),{path:'/api/dsh-chat',endpoint:'localPolicy',args:{}});
+  const radios = () => nodes(edit()).filter(n=>n.props.type==='radio');
+  const invites = () => nodes(edit()).find(n=>n.props.type==='checkbox');
+  assert.deepEqual(radios().map(n=>[n.props.value,n.props.checked]),[['none',false],['read',false],['send',true]]);
+  assert.equal(invites().props.checked,true);
+  radios()[0].props.onChange(); invites().props.onChange(check(false));
+  assert.ok(!requests.some(r=>r.endpoint==='setLocalPolicy'));
+  await edit().props.onSubmit({preventDefault(){}});
+  assert.deepEqual(requests.find(r=>r.endpoint==='setLocalPolicy').args,{direct:'none',invites:false});
+  assert.ok(!nodes(render()).some(n=>n.type==='dialog'));
+  responses.localPolicy={direct:'none',invites:false};
+  responses.sessionGrants=[{sessionId:'same',hostId:'mac',access:'send'}];
+  const config=await openDevice(fixture,'deviceSettings: Mini · mac');
+  assert.equal(nodes(config()).find(n=>n.props.className==='dshChatPolicyLimit').children.join(''),'capNone capInvites');
+  assert.equal(nodes(config()).find(n=>n.type==='select').props.value,'send');
+  assert.ok(!requests.some(r=>r.endpoint==='setSessionGrant'));
+});
+
+test("native dialogs preserve the active direct thread, restore focus and do not replace its draft", async t => {
+  const { render, child } = await harness(t);
+  findByAriaLabel(render(), "Remote").props.onClick();
+  const thread = () => nodes(render()).find(n => n.type.name === "DirectSession");
+  const original = thread();
+  const direct = child("DirectSession"); direct(); await settle();
+  findByAriaLabel(direct(), "message").props.onChange(field("unfinished"));
+  const events = [];
+  const trigger = { isConnected: true, focus: () => events.push("focus") };
+  const currentDialog = () => nodes(render()).find(n => n.type === "dialog");
+  for (const title of ["deviceSettings", "pair", "networkTitle", "localPermissionsTitle", "profileTitle"]) {
+    if (["pair", "networkTitle", "localPermissionsTitle"].includes(title)) {
+      const more = findByAriaLabel(render(),"more");
+      more.props.ref.current = trigger;
+      more.props.onClick();
+    }
+    const button = title === "profileTitle" ? nodes(render()).find(n => n.type.name === "ProfileButton")
+      : findByAriaLabel(render(), title === "deviceSettings" ? "deviceSettings: cold · cold" : title);
+    button.props.onClick({ currentTarget: button.props.role === "menuitem" ? {isConnected:false} : trigger });
+    const dialog = currentDialog();
+    assert.equal(findByAriaLabel(render(),"more").props["aria-expanded"],false);
+    assert.equal(dialog.props["aria-label"], title);
+    assert.equal(dialog.props.ref.current.open, true);
+    assert.equal(thread().type, original.type);
+    assert.equal(thread().props.key, original.props.key);
+    const component = ({profileTitle:"LocalProfile", networkTitle:"NetworkSettings",localPermissionsTitle:"LocalPermissions"})[title] ?? "DeviceSettings";
+    assert.ok(nodes(dialog).some(n => n.type.name === component));
+    dialog.props.onClick({ target: {}, currentTarget: dialog });
+    assert.ok(currentDialog(), "clicking content keeps dialog open");
+    if (title === "deviceSettings") dialog.props.onCancel({ preventDefault: () => events.push("cancel") });
+    if (button.props.role === "menuitem") findByAriaLabel(dialog, "closeDialog").props.onClick();
+    if (title === "profileTitle") dialog.props.onClick({ target: dialog, currentTarget: dialog });
+    assert.equal(currentDialog(), undefined);
+    assert.equal(dialog.props.ref.current.open, false);
+    assert.equal(thread().props.key, original.props.key);
+    assert.equal(findByAriaLabel(direct(), "message").props.value, "unfinished");
+  }
+  assert.deepEqual(events, ["cancel", "focus", "focus", "focus", "focus", "focus"]);
+});
+
+test("network settings require explicit save and stay independent from pairing and ticket generation", async t => {
+  const fixture = await harness(t);
+  const { requests, responses, render, child } = fixture;
+  responses.endpoints.endpoints[0].routes = [{ kind:"iroh",active:true }];
+  findByAriaLabel(render(), "more").props.onClick();
+  findByAriaLabel(render(), "networkTitle").props.onClick();
+  const network = child("NetworkSettings"); network(); await settle();
+  const toggle = key => findByAriaLabel(network(), key).props;
+  assert.ok(nodes(network()).some(n=>n.children.includes("irohSelected: 1")));
+  assert.ok(nodes(network()).some(n=>n.children.includes("relayMode: default")));
+  assert.equal(nodes(network()).filter(n=>n.type==="textarea").length,0);
+  for (const id of ["lan", "Tailscale", "Bonjour"]) assert.equal(toggle(id).checked, false);
+  assert.equal(toggle("Bonjour").disabled, true);
+  assert.equal(button(network, "saveRoutes").props.disabled, true);
+  toggle("lan").onChange(check(true));
+  toggle("Bonjour").onChange(check(true));
+  assert.equal(toggle("Bonjour").checked, true);
+  toggle("lan").onChange(check(false));
+  assert.equal(toggle("Bonjour").checked, false);
+  toggle("Tailscale").onChange(check(true));
+  assert.equal(button(network, "reloadRoutes").props.disabled, true);
+  assert.ok(!requests.some(r => r.endpoint === "configureRoutes"));
+  const flags = { lan: false, tailscale: true, bonjour: false };
+  responses.configureRoutes = { ...flags, discovered: [], local: [{ kind: "tailscale", address: "fd7a:115c:a1e0::3", port: 9229 }] };
+  responses.pairCode = { ...responses.pairCode, code: "renewed" };
+  await button(network, "saveRoutes").props.onClick();
+  assert.deepEqual(requests.filter(r => r.endpoint === "configureRoutes"), [{ path: "/api/dsh-weave", endpoint: "configureRoutes", args: flags }]);
+  assert.ok(nodes(network()).some(n => n.children.includes("Tailscale · [fd7a:115c:a1e0::3]:9229")));
+  assert.equal(button(network, "saveRoutes").props.disabled, true);
+  assert.ok(!requests.some(r=>["pairCode","ticket","trust"].includes(r.endpoint)));
+  findByAriaLabel(render(),"closeDialog").props.onClick();
+  const pair = await openDevice(fixture);
+  assert.equal(nodes(pair()).find(n=>n.type==="textarea" && n.props.readOnly).props.value,"renewed");
+  assert.equal(findByAriaLabel(pair(),"lan"), undefined);
+  assert.equal(button(pair,"saveRoutes"), undefined);
+  nodes(pair()).find(n => n.type === "textarea" && !n.props.readOnly).props.onChange(field(" peer-code "));
+  await button(pair, "trust").props.onClick();
+  assert.deepEqual(requests.find(r => r.endpoint === "trust").args, { ticket: "peer-code" });
+});
+
+test("Bonjour only prefills the direct form and editing any field invalidates verification", async t => {
+  const fixture = await harness(t);
+  const { responses, requests, child } = fixture;
+  const peer = { hostId: "a".repeat(64), address: "192.168.10.11", port: 3081 };
+  responses.routes = { lan: true, bonjour: true, discovered: [peer], local: [] };
+  const pair = await openDevice(fixture);
+  const direct = child("DirectPair", pair);
+  const input = label => findByAriaLabel(direct(), label).props;
+  const submit = () => button(direct, "directTrust").props;
+  button(direct, `${peer.address}:${peer.port} · ${peer.hostId.slice(0,12)}…`).props.onClick();
+  assert.equal(input("peerKey").value, peer.hostId);
+  assert.equal(input("peerAddress").value, peer.address);
+  assert.equal(input("peerPort").value, "3081");
+  assert.equal(submit().disabled, true);
+  await submit().onClick();
+  input("verifyKey").onChange(check(true));
+  assert.equal(submit().disabled, false);
+  input("peerAddress").onChange(field("203.0.113.1"));
+  assert.equal(input("verifyKey").checked, false);
+  assert.equal(input("verifyKey").disabled, true);
+  input("peerAddress").onChange(field(peer.address));
+  input("peerPort").onChange(field("65536"));
+  assert.equal(input("verifyKey").disabled, true);
+  input("peerPort").onChange(field(String(peer.port)));
+  input("verifyKey").onChange(check(true));
+  assert.ok(!requests.some(r => ["trust", "trustDirect", "configureRoutes"].includes(r.endpoint)));
+  await submit().onClick();
+  assert.deepEqual(requests.filter(r => r.endpoint === "trustDirect"), [{ path: "/api/dsh-weave", endpoint: "trustDirect", args: peer }]);
+});
+
+test("adding a Tailscale route to a paired device pins its key and never requests a pairing code", async t => {
+  const fixture = await harness(t);
+  const { responses, requests, child } = fixture;
+  const hostId = "b".repeat(64);
+  Object.assign(responses.endpoints.endpoints[0], { hostId, routes: [{ kind: "lan", active: true, latencyMs: 2 }, { kind: "iroh", active: false }] });
+  findByAriaLabel(fixture.render(), "refresh").props.onClick();
+  fixture.render(); await settle();
+  responses.routes = { lan: true, bonjour: true, local: [], discovered: [{ hostId: "a".repeat(64), address: "10.0.0.2", port: 8080 }] };
+  const settings = await openDevice(fixture, "deviceSettings: bbbbbbbbbbbb · bbbbbbbb");
+  const rows = nodes(settings()).filter(n => n.type === "li");
+  assert.deepEqual(rows.map(n => n.children[0]), ["lan · activeRoute · 2 ms", "Iroh · inactiveRoute"]);
+  const direct = child("DirectPair", settings);
+  const input = label => findByAriaLabel(direct(), label).props;
+  assert.ok(nodes(direct()).some(n => n.children.includes("noneFound")));
+  assert.equal(input("peerKey").value, hostId);
+  assert.equal(input("peerKey").readOnly, true);
+  input("peerAddress").onChange(field("fd7a:115c:a1e0::8"));
+  input("peerPort").onChange(field("3082"));
+  input("verifyKey").onChange(check(true));
+  await button(direct, "addRoute").props.onClick();
+  assert.deepEqual(requests.find(r => r.endpoint === "trustDirect").args, { hostId, address: "fd7a:115c:a1e0::8", port: 3082 });
+  assert.equal(input("verifyKey").checked, false);
+  assert.ok(!requests.some(r => ["pairCode", "ticket", "trust"].includes(r.endpoint)));
+});
+
+test("Room creation keeps the old request by default and sends distributed only by opt-in with Weave", async t => {
+  const { render, requests, responses } = await harness(t);
+  const start = () => {
+    button(render, "newRoom").props.onClick();
+    findByAriaLabel(render(), "newRoom").props.onChange(field("Project"));
+    const input = findByAriaLabel(render(), "distributed");
+    assert.equal(input.props.checked, false);
+    return input;
+  };
+  const submit = () => nodes(render()).find(n => n.type === "form").props.onSubmit({ preventDefault() {} });
+  start(); await submit();
+  const opt = start(); assert.equal(opt.props.disabled, false);
+  opt.props.onChange(check(true)); await submit();
+  start().props.onChange(check(true));
+  findByAriaLabel(render(), "cancel").props.onClick();
+  responses.endpoints = undefined;
+  findByAriaLabel(render(), "refresh").props.onClick();
+  render(); await settle();
+  assert.equal(start().props.disabled, true);
+  assert.deepEqual(requests.filter(r => r.endpoint === "createRoom").map(r => r.args.request), [{ name: "Project" }, { name: "Project", distributed: true }]);
+});
+
+function roomSettings(child) {
+  const chat = child("RoomChat");
+  findByAriaLabel(chat(), "roomSettings").props.onClick();
+  return child("RoomConfig", chat);
+}
+
+test("only locally hosted rooms without remote members can be upgraded explicitly", async t => {
+  const { child, responses, members, requests } = await harness(t);
+  const blocked = button(roomSettings(child), "enableTeam");
+  assert.equal(blocked.props.disabled, true);
+  await blocked.props.onClick();
+  members.splice(1, 1);
+  const room = responses.listRooms[0];
+  room.hostId = "other";
+  assert.equal(button(roomSettings(child), "enableTeam"), undefined);
+  delete room.hostId;
+  const upgrade = button(roomSettings(child), "enableTeam");
+  assert.equal(upgrade.props.disabled, false);
+  await upgrade.props.onClick();
+  assert.deepEqual(requests.filter(r => r.endpoint === "enableTeam"), [ { path: "/api/dsh-chat", endpoint: "enableTeam", args: { roomId: "one" } } ]);
+});
+
+test("Team shows device-level sync counts, manually refreshes, and keeps revoked copies read-only", async t => {
+  const { child, responses, requests } = await harness(t);
+  const room = responses.listRooms[0];
+  Object.assign(room, { distributed: true, sync: { connected: 2, peers: 3, pending: 1, revoked: false } });
+  const chat = child("RoomChat");
+  assert.ok(nodes(chat()).some(n => n.children.includes("teamRecent 2/3 · teamPending 1")));
+  await button(chat, "syncTeam").props.onClick();
+  assert.deepEqual(requests.find(r => r.endpoint === "syncTeam"), { path: "/api/dsh-chat", endpoint: "syncTeam", args: { roomId: "one" } });
+  findByAriaLabel(chat(), "message").props.onChange(field("unsent"));
+  room.sync.revoked = true;
+  assert.ok(nodes(chat()).some(n => n.children.includes("teamRevoked")));
+  assert.equal(button(chat, "syncTeam"), undefined);
+  assert.equal(findByAriaLabel(chat(), "message"), undefined);
+  assert.equal(findByAriaLabel(chat(), "send"), undefined);
+  assert.equal(findByAriaLabel(roomSettings(child)(), "removeMember: Alice").props.disabled, true);
+});
+
+test("Team member picker shares history only on the first device invitation with explicit consent", async t => {
+  const { child, responses, requests, members } = await harness(t);
+  responses.listRooms[0].distributed = true;
+  members.splice(1, 1);
+  const config = roomSettings(child);
+  config(); await settle();
+  const pick = host => nodes(config()).find(n => n.type === "select").props.onChange(field(host));
+  const history = () => findByAriaLabel(config(), "shareHistory");
+  const add = () => nodes(config()).find(n => n.props.className === "dshChatCandidate").props.onClick();
+  assert.equal(history(), undefined);
+  pick("mac"); assert.equal(history().props.checked, false);
+  history().props.onChange(check(true)); pick("local"); pick("mac");
+  await add();
+  history().props.onChange(check(true)); await add();
+  members.push({ kind: "remote", hostId: "mac", sessionId: "second" });
+  assert.equal(history(), undefined);
+  await add();
+  assert.deepEqual(requests.filter(r => r.endpoint === "addMember").map(r => r.args.member.shareHistory), [undefined, true, undefined]);
+});
+
+test("direct invitations cannot carry a checked history permission to another Team", async t => {
+  const { render, child, responses, requests } = await harness(t);
+  responses.listRooms.push(...["two", "three", "four"].map(id => ({ id, name: id, distributed: true, sync: { revoked: id === "four" }, members: [] })));
+  findByAriaLabel(render(), "Remote").props.onClick();
+  const direct = child("DirectSession"); direct(); await settle();
+  assert.ok(!nodes(direct()).some(n => n.type === "option" && n.props.value === "four"));
+  const choose = id => findByAriaLabel(direct(), "chooseRoom").props.onChange(field(id));
+  const history = () => findByAriaLabel(direct(), "shareHistory");
+  choose("two"); history().props.onChange(check(true)); choose("three");
+  assert.equal(history().props.checked, false);
+  history().props.onChange(check(true)); await button(direct, "invite").props.onClick();
+  const request = requests.find(r => r.endpoint === "addMember");
+  assert.equal(request.args.roomId, "three"); assert.equal(request.args.member.shareHistory, true);
+});
+
+test('group avatar is stable across renames and profile edits only send local fields', async t => {
+  const { render, child, responses, requests } = await harness(t);
+  const catalog = JSON.parse(await readFile(new URL('../lib/avatars.json',import.meta.url), 'utf8'));
+  assert.equal(catalog.agent.length,48); assert.equal(catalog.human.length,16);
+  assert.equal(new Set([...catalog.agent,...catalog.human]).size,64);
+  for (const uri of [...catalog.agent,...catalog.human]) assert.match(uri,/^data:image\/png;base64,iVBOR/);
+  responses.avatarCatalog=catalog;
+  responses.humanProfile={name:'Nora',avatar:2,deviceName:'Studio',deviceId:'local'};
+  responses.listRooms[0].self='local';
+  responses.messages=[
+    {id:'1',author:'same',deviceId:'local',authorAlias:'First',text:'Hi',sentAt:1},
+    {id:'2',author:'same',deviceId:'local',authorAlias:'Renamed',text:'Hi',sentAt:2},
+    {id:'3',author:'dsh-chat-human:peer:one',deviceId:'peer',human:{avatar:8,name:'Nora',deviceName:'Mini'},text:'Hello',sentAt:3},
+    {id:'4',author:'dsh-chat-room-one',authorAlias:'You',text:'Legacy',sentAt:4}
+  ];
+  const thread=child('RoomChat'); thread(); await settle();
+  const rows=nodes(thread()).filter(n=>n.type==='article');
+  const img=i=>nodes(rows[i]).find(n=>n.type==='img').props.src;
+  assert.ok(catalog.agent.includes(img(0))); assert.equal(img(0),img(1)); assert.equal(img(2),catalog.human[8]);
+  assert.equal(nodes(rows[2]).find(n=>n.type==='bdi').children[0],'Mini');
+  assert.equal(nodes(rows[3]).find(n=>n.type==='bdi').children[0],'unknownOrigin');
+  nodes(render()).find(n=>n.type.name==='ProfileButton').props.onClick({currentTarget:{focus(){}}});
+  const edit=child('LocalProfile');edit();await settle();
+  findByAriaLabel(edit(),'profileAvatar 12').props.onClick();
+  findByAriaLabel(edit(),'avatarShuffle · SuperAgent').props.onClick();
+  const selected=nodes(edit()).find(n=>n.props['aria-label']?.startsWith('SuperAgent ')&&n.props['aria-pressed']);
+  const superAvatar=Number(selected.props['aria-label'].split(' ')[1])-1;
+  assert.notEqual(superAvatar,1);
+  nodes(edit()).find(n=>n.type==='input').props.onChange(field(' Nora W '));
+  await edit().props.onSubmit({preventDefault(){}});
+  assert.deepEqual(requests.find(r=>r.endpoint==='setHumanProfile').args,{avatar:11,superAvatar,name:'Nora W',deviceName:'Studio'});
+  assert.equal(requests.filter(r=>r.endpoint==='avatarCatalog').length,1);
 });
 
 /** A React double that runs hook bodies across one render pass. */
@@ -115,10 +646,20 @@ function fakeReact() {
     },
     useRef(initial) { return this.useState(() => ({ current: initial }))[0]; },
     useCallback(callback) { return callback; },
-    useEffect(callback) { pending.push(callback); },
+    useEffect(callback, deps) {
+      const index = cursor++, previous = states[index];
+      if (deps && previous && deps.length === previous.length && deps.every((value, i) => Object.is(value, previous[i]))) return;
+      states[index] = deps;
+      pending.push(callback);
+    },
     render(component, props) {
       cursor = 0;
       const tree = component(props);
+      for (const n of nodes(tree)) {
+        if (n.type === "dialog" && n.props.ref) n.props.ref.current ??= {
+          open: false, showModal() { this.open = true; }, close() { this.open = false; }
+        };
+      }
       const effects = pending;
       pending = [];
       for (const effect of effects) {
@@ -144,73 +685,10 @@ function findByAriaLabel(node, label) {
   return findByAriaLabel(node.children ?? [], label);
 }
 
-test("room calls post an envelope to the host's /api Fetch route", async () => {
-  const react = fakeReact();
-  let plugin;
-  globalThis.window = { __ModuleLoader__: { load(entry) { plugin = entry.factory((id) => {
-    assert.equal(id, "react");
-    return react;
-  }); } } };
-  try {
-    await import(`../lib/client.js?test=${Date.now()}`);
-  } finally {
-    delete globalThis.window;
-  }
-
-  const registrations = [];
-  // The room UI posts to the host's `/api` Fetch route; the test stands in for
-  // the browser's fetch and for Connection's fence.
-  const previousFetch = globalThis.fetch;
-  const seen = [];
-  globalThis.fetch = async (path, init) => {
-    seen.push({ path, init, body: JSON.parse(init.body) });
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true, value: [{ id: "room-1", members: [{ kind: "session", sessionId: "session-2", alias: "Peer", state: "idle" }] }] })
-    };
-  };
-  let rendered;
-  try {
-    plugin.apply({
-      connection: {},
-    locale: { register: () => () => {}, bind: () => (key) => ({ mention: "Mention", idle: "Idle" })[key] ?? key },
-      sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
-      effect: (callback) => callback(),
-      uiConversation: { events: { register: () => () => {} } },
-      slots: {
-        inject: (_name, mount) => (mount(), () => {}),
-        register(options, component) { registrations.push({ options, component }); }
-      }
-    });
-    const composer = registrations.find(({ options }) => options.name === "conversation.composer");
-    assert.ok(composer, "the composer is registered");
-    rendered = react.render(composer.component, { matched: { roomId: "room-1", name: "Release" }, sessionId: "session-1" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    assert.equal(seen.length, 1, "the composer reads its member list through the route");
-    assert.equal(seen[0].path, "/api/dsh-chat");
-    assert.equal(seen[0].init.method, "POST");
-    assert.equal(seen[0].init.headers["content-type"], "application/json");
-    assert.equal(seen[0].init.credentials, "same-origin");
-    assert.deepEqual(seen[0].body, { endpoint: "listRooms", args: {} });
-
-    assert.equal(seen[0].init.signal.aborted, false);
-    // The envelope's value — not the envelope — is what `call` hands the UI.
-    const next = react.render(composer.component, { matched: { roomId: "room-1", name: "Release" }, sessionId: "session-1" });
-    assert.ok(findByAriaLabel(next.tree, "Mention Peer, Idle"), "the unwrapped value reaches the room UI");
-  } finally {
-    rendered?.unmount();
-    assert.equal(seen[0]?.init.signal.aborted, true, "unmount aborts the outstanding room request");
-    if (previousFetch === undefined) delete globalThis.fetch;
-    else globalThis.fetch = previousFetch;
-  }
-});
-
 test("the room transport is the host's /api Fetch route", async () => {
   const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
   assert.match(source, /const SETTINGS_PATH = "\/api\/dsh-chat"/);
-  assert.match(source, /await fetch\(SETTINGS_PATH, \{/);
+  assert.match(source, /await fetch\(path, \{/);
   assert.match(source, /credentials: "same-origin"/);
   assert.doesNotMatch(source, /rpc\.call\(/, "no call depends on the unmounted channel transport");
 });
