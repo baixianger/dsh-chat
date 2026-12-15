@@ -315,3 +315,15 @@ test('a new room comes with its TeamAgent and teamSettings lists the manager dir
     assert.equal(settings.superAgent.dir, join(root, 'agents', 'super-agent'));
   });
 });
+
+test('removeRoom deletes the team record and its coordination', async () => {
+  await host(await temp(), async ctx => {
+    const store = new TeamState(ctx, chat);
+    try {
+      await store.save({ roomId: 'one', expectedRevision: 0, changes: { name: 'Echo' } });
+      await store.removeRoom({ roomId: 'one' });
+      assert.equal(await store.view({ roomId: 'one' }), null);
+      await assert.rejects(store.removeRoom({ roomId: 'linked' }), /owner/);
+    } finally { await store.close(); }
+  });
+});

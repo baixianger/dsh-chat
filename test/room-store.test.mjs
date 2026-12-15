@@ -349,3 +349,17 @@ test("closing Chat cancels a remote reader and removes its message subscription"
   await rejected;
   assert.equal(service.listeners.size, 0);
 });
+
+test("deleting a local room removes it from the list and from disk", async () => {
+  const path = join(await mkdtemp(join(tmpdir(), "dsh-chat-")), "rooms.json");
+  const service = new DshChatService({}, { path });
+  const room = await service.createRoom({ name: "Temp" });
+  assert.equal((await service.listRooms()).length, 1);
+  assert.deepEqual(await service.deleteRoom(room.id), { id: room.id });
+  assert.deepEqual(await service.listRooms(), []);
+  await assert.rejects(service.deleteRoom(room.id), /not found/);
+  await service.close();
+  const reopened = new DshChatService({}, { path });
+  assert.deepEqual(await reopened.listRooms(), []);
+  await reopened.close();
+});

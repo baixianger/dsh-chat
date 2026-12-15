@@ -369,6 +369,18 @@ test('local policy saves only on submit, and the device grant editor explains th
   assert.ok(!requests.some(r=>r.endpoint==='setWorkspaceGrant'));
 });
 
+test("the room owner can delete a local room after confirming", async t => {
+  const { child, requests } = await harness(t);
+  const config = roomSettings(child);
+  config(); await settle();
+  const btn = label => nodes(config()).find(n => n.type === 'button' && n.children.includes(label));
+  btn('deleteRoom').props.onClick();
+  assert.ok(nodes(config()).some(n => n.children.includes('deleteRoomConfirm')));
+  assert.ok(!requests.some(r => r.endpoint === 'deleteRoom'));
+  await btn('deleteRoom').props.onClick();
+  assert.deepEqual(requests.find(r => r.endpoint === 'deleteRoom').args, { roomId: 'one' });
+});
+
 test("native dialogs preserve the active direct thread, restore focus and do not replace its draft", async t => {
   const { render, child } = await harness(t);
   findByAriaLabel(render(), "Remote").props.onClick();
