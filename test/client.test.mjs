@@ -620,8 +620,12 @@ test("the members tab adds sessions and role members from one dialog, sharing hi
   members.splice(1, 1);
   const chat = child('RoomChat'); chat(); await settle();
   assert.equal(nodes(chat()).some(n => n.type.name === 'AddMember'), false, 'the dialog opens only on demand');
+  const rolesReads = () => requests.filter(r => r.endpoint === 'teamRoles').length;
+  const before = rolesReads();
   findByAriaLabel(chat(), 'addMember').props.onClick();
   const dialog = child('AddMember', chat); dialog(); await settle();
+  assert.equal(rolesReads(), before + 1, 'opening the dialog refreshes the logical members');
+  assert.equal(requests.filter(r => r.endpoint === 'teamRoles').at(-1).args.includeManager, true);
   assert.equal(nodes(dialog()).find(n => n.type === 'dialog').props.ref.current.open, true);
   const selects = () => nodes(dialog()).filter(n => n.type === 'select');
   const pick = host => selects()[0].props.onChange(field(host));
