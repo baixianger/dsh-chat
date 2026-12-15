@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -229,5 +229,51 @@ test('Chat owner route receives the native archive event without a model activat
     assert.equal((await api('teamState',{roomId})).runtime,null);
     assert.equal((await api('roomPortraits',{roomId})).avatars.manager,9);
     assert.equal(ctx.get('dshChat').saveTeamState,undefined);
+  });
+});
+
+test('TeamAgent and SuperAgent start in their own memory directories, titled and reusable', async () => {
+  const root = await temp();
+  await host(root, async ctx => {
+    const agents = new Map(), titles = [], created = [];
+    await ctx.plugin(c => {
+      c.provide('sessionController', { create: async request => {
+        created.push(request);
+        const id = 'm' + created.length;
+        agents.set(id, { session: { id, header: { id, agentPreset: request.agentPreset, isSeeded: false } }, agentPreset: request.agentPreset });
+        return { sessionId: id };
+      } });
+      c.provide('agents', { get: id => agents.get(id) });
+      c.provide('agentPresets', { presetForSession: session => session.header.agentPreset });
+      c.provide('sessions', { flush: async () => {} });
+      c.provide('sessionTitle', { rename: (session, title) => { titles.push([session.id, title]); return {}; } });
+    });
+    ctx.get('sessionPersistence').list = async () => [...agents.values()].map(agent => agent.session);
+    const chat = { ready: Promise.resolve(), teams: { has: () => false }, state: { rooms: [{ id: 'one', name: 'Echo' }] }, access: { grants: [] } };
+    const store = new TeamState(ctx, chat, { teamAgentsDir: join(root, 'agents') });
+    try {
+      await store.save({ roomId: 'one', expectedRevision: 0, changes: { name: 'Echo' } });
+      const team = await store.createRuntime({ roomId: 'one', expectedRevision: 1 });
+      assert.equal(team.runtime, 'm1');
+      assert.deepEqual(created[0], { agentPreset: 'team-agent', cwd: join(root, 'agents', 'team-agents', 'one') });
+      assert.deepEqual(titles, [['m1', 'TeamAgent - Echo']]);
+      const memoryFile = join(root, 'agents', 'team-agents', 'one', 'AGENTS.md');
+      assert.match(await readFile(memoryFile, 'utf8'), /TeamAgent memory/);
+
+      // A re-created session reuses the same directory and never overwrites memory.
+      await writeFile(memoryFile, 'custom memory');
+      await store.save({ roomId: 'one', expectedRevision: 2, changes: { runtime: null } });
+      const again = await store.createRuntime({ roomId: 'one', expectedRevision: 3 });
+      assert.equal(again.runtime, 'm2');
+      assert.deepEqual(created[1], { agentPreset: 'team-agent', cwd: join(root, 'agents', 'team-agents', 'one') });
+      assert.equal(await readFile(memoryFile, 'utf8'), 'custom memory');
+      assert.deepEqual(titles[1], ['m2', 'TeamAgent - Echo']);
+
+      const supervisor = await store.createSupervisor({ expectedRevision: 0 });
+      assert.equal(supervisor.runtime, 'm3');
+      assert.deepEqual(created[2], { agentPreset: 'super-agent', cwd: join(root, 'agents', 'super-agent') });
+      assert.deepEqual(titles[2], ['m3', 'SuperAgent']);
+      assert.match(await readFile(join(root, 'agents', 'super-agent', 'AGENTS.md'), 'utf8'), /SuperAgent memory/);
+    } finally { await store.close(); }
   });
 });

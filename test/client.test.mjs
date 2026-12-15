@@ -209,11 +209,9 @@ test('manager panel is read-only on open, uses explicit workspace and limits sum
   const panel=child('TeamManagement',calendar);
   panel();await new Promise(resolve=>setImmediate(resolve));
   assert.ok(!requests.some(r=>['createSupervisor','createTeamRuntime','injectTeamSnapshot','setTeamCoordination','shareSummaries'].includes(r.endpoint)));
-  assert.equal(btn(panel,'superNew').props.disabled,true);
-  nodes(panel()).find(n=>n.type==='select').props.onChange({target:{value:'w'}});
   assert.equal(btn(panel,'superNew').props.disabled,false);
   await btn(panel,'superNew').props.onClick();
-  assert.deepEqual(requests.at(-1).args,{workspaceId:'w',expectedRevision:0});
+  assert.deepEqual(requests.at(-1).args,{expectedRevision:0});
   await btn(panel,'superShare').props.onClick();
   assert.deepEqual(requests.at(-1).args,{expectedRevision:4,projects:[{roomId:'one',revision:7}]});
   const approval=nodes(panel()).find(n=>n.props?.name==='approval');

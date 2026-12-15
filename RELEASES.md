@@ -4,6 +4,8 @@
 
 Give the two manager presets their limited tool set. TeamAgent now has agent-instructions, time-context, bash (pwsh on Windows), tool-fs and tool-fs-search; SuperAgent has agent-instructions, time-context and tool-fs only. The tool list stays closed: no web, schedule, subagent or host-tool access.
 
+TeamAgent and SuperAgent sessions now start in their own memory directories (`teamAgentsDir`, default `$DSH_HOME/team-agents`; TeamAgent under `team-agents/<roomId>`, SuperAgent under `super-agent`). A starter `AGENTS.md` is written once if absent, sessions are created with `cwd` instead of joining a user workspace, and an initial title is set (`TeamAgent - <room>` / `SuperAgent`). Re-creating a manager session reuses the same directory.
+
 ## 0.1.0-rc.47 · 2026-12-15 (published)
 
 Replace the room's narrow icon rail with one right sidebar built on DSH's `SegmentedTabs` primitive. Members, calendar, tasks, team management and room settings are tabs in that single panel (the owner-only tabs disappear for non-owners); the panel is open whenever a room is selected, and narrower containers show the panel instead of the thread. The old rail and its Escape/close handling are gone.
