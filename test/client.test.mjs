@@ -306,7 +306,9 @@ test("pairing accepts a legacy ticket via Weave; grants are scoped to one device
   findByAriaLabel(render(), "more").props.onClick();
   findByAriaLabel(render(), "sharePermissions").props.onClick();
   const share = child("SharePermissions"); share(); await settle();
-  nodes(share()).find(n => n.type === "button" && n.children.includes("Mini")).props.onClick();
+  nodes(share()).find(n => n.type === "button" && n.children.includes("Local")).props.onClick();
+  assert.ok(nodes(share()).some(n => n.children.includes("Alice")), 'the project lists its sessions');
+  assert.ok(nodes(share()).some(n => n.children.includes("mac")) === false, 'machines are labelled by name, not by host id');
   nodes(share()).find(n => n.type === "select").props.onChange({ target: { value: "read" } });
   assert.deepEqual(requests.find(r => r.endpoint === "setWorkspaceGrant").args, { hostId: "mac", workspaceId: "w", access: "read" });
 });
@@ -323,22 +325,22 @@ async function openDevice({ render, child }, key = "pair") {
   return view;
 }
 
-test("each device has a sibling gear and expands directly into workspaces; More and profile stay outside the scroll list", async t => {
+test("device groups expand directly into workspaces without a gear; More and profile stay outside the scroll list", async t => {
   const { render } = await harness(t);
   const page = render();
   const list = nodes(page).find(n => n.props.className === "dshChatRoomsList");
   const groups = nodes(list).filter(n => n.props.className === "dshChatDeviceGroup");
   assert.equal(groups.length, 2);
   for (const group of groups) {
-    const [gear, details] = group.children;
-    assert.equal(gear.type, "button");
-    assert.equal(gear.props["aria-haspopup"], "dialog");
+    assert.equal(group.children.length, 1, 'no settings button sits next to a device');
+    const [details] = group.children;
     assert.equal(details.type, "details");
     const summary = details.children[0];
     assert.equal(summary.type, "summary");
     assert.ok(!nodes(summary).some(n => n.type === "button"));
   }
-  assert.equal(groups[0].children[1].children[1][0].type, "details");
+  assert.ok(!nodes(list).some(n => String(n.props?.["aria-label"] ?? "").startsWith("deviceSettings")));
+  assert.equal(groups[0].children[0].children[1][0].type, "details");
   const footer = nodes(page).find(n => n.props.className === "dshChatRoomsFoot");
   assert.equal(findByAriaLabel(list, "pair"), undefined);
   assert.equal(findByAriaLabel(footer, "pair"), undefined);
@@ -396,7 +398,7 @@ test('local policy saves only on submit, and the device grant editor explains th
   findByAriaLabel(render(), 'more').props.onClick();
   findByAriaLabel(render(), 'sharePermissions').props.onClick();
   const again = child('SharePermissions'); again(); await settle();
-  nodes(again()).find(n => n.type === "button" && n.children.includes("Mini")).props.onClick();
+  nodes(again()).find(n => n.type === "button" && n.children.includes("Local")).props.onClick();
   assert.equal(nodes(again()).find(n=>n.type==='select').props.value,'send');
   assert.ok(!requests.some(r=>r.endpoint==='setWorkspaceGrant'));
 });
@@ -423,14 +425,14 @@ test("native dialogs preserve the active direct thread, restore focus and do not
   const events = [];
   const trigger = { isConnected: true, focus: () => events.push("focus") };
   const currentDialog = () => nodes(render()).find(n => n.type === "dialog");
-  for (const title of ["deviceSettings", "pair", "networkTitle", "sharePermissions", "profileTitle"]) {
+  for (const title of ["pair", "networkTitle", "sharePermissions", "profileTitle"]) {
     if (["pair", "networkTitle", "sharePermissions"].includes(title)) {
       const more = findByAriaLabel(render(),"more");
       more.props.ref.current = trigger;
       more.props.onClick();
     }
     const button = title === "profileTitle" ? nodes(render()).find(n => n.type.name === "ProfileButton")
-      : findByAriaLabel(render(), title === "deviceSettings" ? "deviceSettings: cold · cold" : title);
+      : findByAriaLabel(render(), title);
     button.props.onClick({ currentTarget: button.props.role === "menuitem" ? {isConnected:false} : trigger });
     const dialog = currentDialog();
     assert.equal(findByAriaLabel(render(),"more").props["aria-expanded"],false);
@@ -442,7 +444,6 @@ test("native dialogs preserve the active direct thread, restore focus and do not
     assert.ok(nodes(dialog).some(n => n.type.name === component));
     dialog.props.onClick({ target: {}, currentTarget: dialog });
     assert.ok(currentDialog(), "clicking content keeps dialog open");
-    if (title === "deviceSettings") dialog.props.onCancel({ preventDefault: () => events.push("cancel") });
     if (button.props.role === "menuitem") findByAriaLabel(dialog, "closeDialog").props.onClick();
     if (title === "profileTitle") dialog.props.onClick({ target: dialog, currentTarget: dialog });
     assert.equal(currentDialog(), undefined);
@@ -450,7 +451,7 @@ test("native dialogs preserve the active direct thread, restore focus and do not
     assert.equal(thread().props.key, original.props.key);
     assert.equal(findByAriaLabel(direct(), "message").props.value, "unfinished");
   }
-  assert.deepEqual(events, ["cancel", "focus", "focus", "focus", "focus", "focus"]);
+  assert.deepEqual(events, ["focus", "focus", "focus", "focus"]);
 });
 
 test("network settings require explicit save and stay independent from pairing and ticket generation", async t => {
@@ -531,7 +532,12 @@ test("adding a Tailscale route to a paired device pins its key and never request
   findByAriaLabel(fixture.render(), "refresh").props.onClick();
   fixture.render(); await settle();
   responses.routes = { lan: true, bonjour: true, local: [], discovered: [{ hostId: "a".repeat(64), address: "10.0.0.2", port: 8080 }] };
-  const settings = await openDevice(fixture, "deviceSettings: bbbbbbbbbbbb · bbbbbbbb");
+  findByAriaLabel(fixture.render(), "more").props.onClick();
+  findByAriaLabel(fixture.render(), "sharePermissions").props.onClick();
+  const share = fixture.child("SharePermissions"); share(); await settle();
+  assert.ok(!nodes(share()).some(n => n.type.name === "DeviceSettings"), 'machine settings load only when the machine is picked');
+  nodes(share()).find(n => n.type === "button" && n.children.includes("bbbbbbbbbbbb")).props.onClick();
+  const settings = fixture.child("DeviceSettings", share); settings(); await settle();
   const rows = nodes(settings()).filter(n => n.type === "li");
   assert.deepEqual(rows.map(n => n.children[0]), ["lan · activeRoute · 2 ms", "Iroh · inactiveRoute"]);
   const direct = child("DirectPair", settings);
@@ -803,4 +809,24 @@ test("the room transport is the host's /api Fetch route", async () => {
   assert.match(source, /await fetch\(path, \{/);
   assert.match(source, /credentials: "same-origin"/);
   assert.doesNotMatch(source, /rpc\.call\(/, "no call depends on the unmounted channel transport");
+});
+
+test('share permissions: the sidebar lists projects and machines; a project shows sessions then machine access', async t => {
+  const { render, child, requests, responses } = await harness(t);
+  findByAriaLabel(render(), 'more').props.onClick();
+  findByAriaLabel(render(), 'sharePermissions').props.onClick();
+  const share = child('SharePermissions'); share(); await settle();
+  const nav = () => nodes(share()).find(n => n.props.className === 'dshChatShareNav');
+  const buttons = () => nodes(nav()).filter(n => n.type === 'button');
+  assert.deepEqual(buttons().map(n => n.children[0]), ['localCap', 'Local', 'Mini', 'cold']);
+  assert.ok(nav().children.some(n => n.children?.includes('projects')));
+  assert.ok(nav().children.some(n => n.children?.includes('devices')));
+  buttons()[1].props.onClick();
+  assert.ok(nodes(share()).some(n => n.children.includes('Alice')), 'the project lists its sessions');
+  const access = () => nodes(share()).filter(n => n.props.className === 'dshChatAccess');
+  assert.deepEqual(access().map(l => l.children[0].children[0]), ['Mini', 'cold']);
+  buttons()[2].props.onClick();
+  assert.ok(nodes(share()).some(n => n.type.name === 'DeviceSettings'), 'a machine opens its settings in the body');
+  assert.equal(nodes(share()).some(n => n.props.className === 'dshChatAccess'), false);
+  assert.ok(!requests.some(r => r.endpoint === 'setWorkspaceGrant'));
 });

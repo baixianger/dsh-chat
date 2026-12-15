@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.58 · 2026-12-15
+
+共享与权限 is now project-first: the sidebar lists 本机上限, the projects (workspaces) and the paired machines. Picking a project shows its sessions, then one row per machine with the 不共享 / 只读 / 读取并发消息 choice (grants stay per project). Picking a machine opens that machine's settings (routes, unpair) in the body, so the gear button next to each machine in the Rooms panel is gone and the per-device settings no longer open from there.
+
 ## 0.1.0-rc.57 · 2026-12-15
 
 Remove SuperAgent. Only the per-room TeamAgent remains as a manager: the `super-agent` preset, the `supervisorState` / `createSupervisor` / `shareSummaries` RPCs, the SuperAgent block in 团队管理, its avatar setting and the `superAgent` directory row in Team settings are gone. `teamSettings` now returns only `root` and `teamAgents`; room portraits no longer carry `superRuntime`; the human profile no longer stores `superAvatar`. Existing SuperAgent sessions and their directories are left untouched and stay private/unshareable; the old `supervisors` table is ignored and dropped on the next team-state write.
