@@ -10,7 +10,8 @@ import { DshChatService } from '../lib/room-store.js';
 
 const defaults = {direct:'send', invites:true};
 const restricted = {direct:'none', invites:false};
-const grant = {hostId:'a', sessionId:'worker', access:'send'};
+const grant = {hostId:'a', workspaceId:'w1', access:'send'};
+const secondGrant = {hostId:'a', workspaceId:'w2', access:'read'};
 const remote = {kind:'remote', hostId:'b', sessionId:'worker'};
 const directory = () => mkdtemp(join(tmpdir(), 'dsh-local-policy-'));
 
@@ -28,7 +29,9 @@ async function setup(t) {
       sendTo(frame) { return nodes[frame.hostId].weave.incoming({id:crypto.randomUUID(), ...frame,peerId:id}); }
     };
     const ctx = {
-      dshWeave:weave, workspaceRegistry:{archivedSessionIds:[]},
+      dshWeave:weave, workspaceRegistry:{archivedSessionIds:[],
+        list:()=>[{id:'w1',title:'One',sessionIds:['worker']},{id:'w2',title:'Two',sessionIds:['second']}],
+        get:id=>['w1','w2'].includes(id)?{id,title:id,sessionIds:id==='w1'?['worker']:['second']}:undefined},
       sessionPersistence:{list:async()=>[{id:'worker'},{id:'second'}]},
       dshBridge:{status: async () => ({state:'idle'}),deliverExternal(...args) { calls.push(args); }},
       sessionQuery:{readSurface:async id => ({session:{id},events:[],inheritedEventCount:0})}
@@ -61,7 +64,7 @@ test('only owner Fetch exposes local policy; inputs are strict and no grant is i
   }
   assert.deepEqual(await api('setLocalPolicy',restricted),{ok:true,value:restricted});
   assert.deepEqual(await api('localPolicy'),{ok:true,value:restricted});
-  assert.deepEqual(await api('sessionGrants'),{ok:true,value:[]});
+  assert.deepEqual(await api('workspaceGrants'),{ok:true,value:[]});
 });
 
 test('direct cap persists independently of grants, applies to Weave and survives concurrent edits', async t => {
@@ -69,31 +72,31 @@ test('direct cap persists independently of grants, applies to Weave and survives
   const {weave,calls} = nodes.b;
   assert.deepEqual(await b.localPolicy(),defaults);
   assert.deepEqual(await weave.list('a'),[]);
-  await Promise.all([b.setSessionGrant(grant), b.setLocalPolicy({direct:'read', invites:true})]);
+  await Promise.all([b.setWorkspaceGrant(grant), b.setLocalPolicy({direct:'read', invites:true})]);
   assert.deepEqual(await weave.list('a'),[{sessionId:'worker',access:'read'}]);
   assert.equal((await a.remoteHistory(remote)).canSend,false);
   await assert.rejects(a.remoteSend({...remote,text:'no'}),/denied/);
   await assert.rejects(weave.run('a','worker',undefined,()=>calls.push('raw')),/denied/);
   assert.equal(calls.length,0);
-  await Promise.all([b.setLocalPolicy(restricted), b.setSessionGrant({...grant,sessionId:'second',access:'read'})]);
+  await Promise.all([b.setLocalPolicy(restricted), b.setWorkspaceGrant(secondGrant)]);
   assert.deepEqual(await weave.list('a'),[]);
   await assert.rejects(a.remoteHistory(remote),/denied/);
   await assert.rejects(a.remoteSend({...remote,text:'no'}),/denied/);
   await b.close();
   const restored = await open('b');
   assert.deepEqual(await restored.localPolicy(),restricted);
-  assert.equal((await restored.sessionGrants()).length,2);
+  assert.equal((await restored.workspaceGrants()).length,2);
   await assert.rejects(a.remoteHistory(remote),/denied/);
   await restored.setLocalPolicy(defaults);
   assert.equal((await a.remoteHistory(remote)).canSend,true);
   assert.equal((await a.remoteHistory({...remote,sessionId:'second'})).canSend,false);
   await nodes.b.weave.forget('a');
-  assert.deepEqual(await restored.sessionGrants(),[]);
+  assert.deepEqual(await restored.workspaceGrants(),[]);
 });
 
 test('failed permission writes never relax the direct or invitation ceiling', async t => {
   const {a,b,open} = await setup(t);
-  await b.setSessionGrant(grant);
+  await b.setWorkspaceGrant(grant);
   await b.setLocalPolicy(restricted);
   const original = b.path;
   const blocker = join(await directory(),'not-a-directory');
@@ -111,7 +114,7 @@ test('failed permission writes never relax the direct or invitation ceiling', as
 
 test('tightening stops in-flight reads, chat writes and raw Bridge delivery', async t => {
   const {a,b,nodes} = await setup(t);
-  await b.setSessionGrant(grant);
+  await b.setWorkspaceGrant(grant);
   const {ctx,weave} = nodes.b;
   const read = Promise.withResolvers(), write = Promise.withResolvers(), raw = Promise.withResolvers();
   const delayed = Promise.withResolvers();
@@ -132,8 +135,8 @@ test('tightening stops in-flight reads, chat writes and raw Bridge delivery', as
 for (const distributed of [false,true]) test(`${distributed?'Team':'legacy'}: existing mentions survive, new session invitations require opt-in and grant`, async t => {
   const {a,b,nodes} = await setup(t);
   const {id} = await a.createRoom({name:'Group',distributed});
-  await b.setSessionGrant(grant);
-  await b.setSessionGrant({...grant,sessionId:'second'});
+  await b.setWorkspaceGrant(grant);
+  await b.setWorkspaceGrant({...grant,workspaceId:'w2'});
   await b.setLocalPolicy(restricted);
   await assert.rejects(a.addMember(id,remote),/denied/);
   assert.deepEqual(await b.listRooms(),[]);
@@ -156,7 +159,7 @@ for (const distributed of [false,true]) test(`${distributed?'Team':'legacy'}: ex
     const forged = a.teams.makePolicy(await nodes.a.weave.teamIdentity(),body);
     const inject = () => nodes.b.weave.incoming({peerId:'a',to:'dsh-team/1',text:JSON.stringify({kind:'sync',id,policy:forged,after:0})});
     await assert.rejects(inject(),/invitation denied/);
-    await b.setSessionGrant({...grant,sessionId:'second',access:'read'});
+    await b.setWorkspaceGrant(secondGrant);
     await b.setLocalPolicy({direct:'none',invites:true});
     await assert.rejects(inject(),/invitation denied/);
     assert.equal(b.teams.record(id).policy.signature,policy.signature);
@@ -164,7 +167,7 @@ for (const distributed of [false,true]) test(`${distributed?'Team':'legacy'}: ex
     await a.addMember(id,{kind:'session',sessionId:'local-a'});
     assert.ok(b.teams.record(id).policy.body.members.some(m=>m.sessionId==='local-a'));
   }
-  await b.setSessionGrant({...grant,access:'none'});
+  await b.setWorkspaceGrant({...grant,access:'none'});
   await post('revoked');
   assert.equal(nodes.b.calls.length,1);
   await a.removeMember(id,remote);

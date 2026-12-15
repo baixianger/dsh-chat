@@ -6,6 +6,8 @@ Give the two manager presets their limited tool set. TeamAgent now has agent-ins
 
 TeamAgent and SuperAgent sessions now start in their own memory directories (`teamAgentsDir`, default `$DSH_HOME/team-agents`; TeamAgent under `team-agents/<roomId>`, SuperAgent under `super-agent`). A starter `AGENTS.md` is written once if absent, sessions are created with `cwd` instead of joining a user workspace, and an initial title is set (`TeamAgent - <room>` / `SuperAgent`). Re-creating a manager session reuses the same directory.
 
+Sharing permissions are approved per project (workspace): `workspaceGrants` / `setWorkspaceGrant` replace the per-session grant endpoints. The peer wire policy and direct access stay per-session; a grant expands to the live shareable sessions of the granted project, and manager presets stay private. Old stored `sessionGrants` migrate once to their workspace on load. The new「共享与权限」settings page holds local limits plus, per paired device, a per-project access choice (不共享 / 只读 / 读取并发消息); the device gear no longer carries grants.
+
 ## 0.1.0-rc.47 · 2026-12-15 (published)
 
 Replace the room's narrow icon rail with one right sidebar built on DSH's `SegmentedTabs` primitive. Members, calendar, tasks, team management and room settings are tabs in that single panel (the owner-only tabs disappear for non-owners); the panel is open whenever a room is selected, and narrower containers show the panel instead of the thread. The old rail and its Escape/close handling are gone.

@@ -85,7 +85,7 @@ for (const lost of [false,true]) test(`coordination is opt-in and reconciles on 
       c.provide('agents',{get:sid=>({session:session(sid)})});
       c.provide('agentPresets',{presetForSession:s=>s.header.agentPreset});
     });
-    return new TeamState(ctx,{...chat,access:{grants}});
+    return new TeamState(ctx,{...chat,access:{grants,isShared:sid=>grants.some(g=>g.sessionId===sid)}});
   };
   await host(root,async ctx=>{
     const store = await services(ctx);

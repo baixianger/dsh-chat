@@ -9,6 +9,7 @@ import { DshChatService } from "../lib/room-store.js";
 
 const address = { hostId: "B", sessionId: "s" };
 const grant = { hostId: "A", sessionId: "s" };
+const project = { hostId: "A", workspaceId: "w1" };
 const block = (text) => ({ type: "text", text });
 const user = (seq, text, kind = "user") => ({ seq, type: "user/message", surfaceOp: "append", data: { role: "user", source: { kind }, content: [block(text)] } });
 
@@ -30,9 +31,10 @@ async function setup(t) {
     };
     const deliveries = [];
     const archivedSessionIds = [];
+    const workspaces = [{ id: "w1", title: "One", sessionIds: ["s"] }, { id: "w2", title: "Two", sessionIds: ["other", "one", "two"] }];
     const surface = { session: { id: "s" }, inheritedEventCount: 0, events: [] };
     const ctx = {
-      dshWeave: weave, workspaceRegistry: { archivedSessionIds },
+      dshWeave: weave, workspaceRegistry: { archivedSessionIds, list: () => workspaces, get: id => workspaces.find(w => w.id === id) },
       sessionPersistence: { list: async () => ['s','one','two'].map(id=>({id,agentPreset:'standard'})) },
       dshBridge: {
         status: async (target) => ({ state: target === "unknown" ? "missing" : "idle" }),
@@ -53,19 +55,17 @@ async function setup(t) {
 
 test('manager presets cannot gain direct or invitation access, including restored legacy grants',async t=>{
   const {A,B}=await setup(t);
-  await B.chat.setSessionGrant({...grant,access:'send'});
+  await B.chat.setWorkspaceGrant({...project,access:'send'});
   await B.chat.close();
   B.ctx.sessionPersistence.list=async()=>[{header:{id:'s',agentPreset:'team-agent'}},{id:'super',agentPreset:'super-agent'}];
   B.chat=B.open();
   assert.deepEqual(await B.weave.policy('A'),[]);
-  for(const sessionId of ['s','super']){
-    for(const access of ['read','send'])await assert.rejects(B.chat.setSessionGrant({...grant,sessionId,access}),/denied/);
-    assert.equal(B.chat.access.permitsInvite('A',sessionId),false);
-  }
+  for(const sessionId of ['s','super']) assert.equal(B.chat.access.permitsInvite('A',sessionId),false);
+  for(const access of ['read','send']) await assert.rejects(B.chat.setWorkspaceGrant({...project,access}),/denied/);
   await assert.rejects(A.chat.remoteHistory(address),/denied/);
   B.ctx.sessionPersistence.list=async()=>{throw new Error('unavailable');};
-  await assert.rejects(B.chat.setSessionGrant({...grant,access:'read'}),/denied/);
-  assert.deepEqual(await B.chat.setSessionGrant({...grant,access:'none'}),[]);
+  await assert.rejects(B.chat.setWorkspaceGrant({...project,access:'read'}),/denied/);
+  assert.deepEqual(await B.chat.setWorkspaceGrant({...project,access:'none'}),[]);
 });
 
 test("paired devices start empty; grants persist, are exact, and are erased on unpair", async (t) => {
@@ -77,10 +77,10 @@ test("paired devices start empty; grants persist, are exact, and are erased on u
   assert.deepEqual((await A.chat.remoteSessions())[0].workspaces[0].sessions, [{ id: "yes", access: "read" }]);
   assert.deepEqual(await B.weave.policy("A"), []);
   await assert.rejects(A.chat.remoteHistory(address), /denied/);
-  await assert.rejects(B.chat.setSessionGrant({ ...grant, access: "owner" }), /denied/);
-  await assert.rejects(B.chat.setSessionGrant({ ...grant, sessionId: "unknown", access: "send" }), /denied/);
-  await assert.rejects(B.chat.setSessionGrant({ ...grant, hostId: "C", access: "read" }), /denied/);
-  await B.chat.setSessionGrant({ ...grant, access: "read" });
+  await assert.rejects(B.chat.setWorkspaceGrant({ ...project, access: "owner" }), /denied/);
+  await assert.rejects(B.chat.setWorkspaceGrant({ ...project, workspaceId: "unknown", access: "send" }), /denied/);
+  await assert.rejects(B.chat.setWorkspaceGrant({ ...project, hostId: "C", access: "read" }), /denied/);
+  await B.chat.setWorkspaceGrant({ ...project, access: "read" });
   assert.deepEqual(await B.weave.policy("A"), [{ sessionId: "s", access: "read" }]);
   B.weave.trusted.add("C");
   await assert.rejects(B.weave.incoming({ to: "dsh-chat/2", peerId: "C", text: JSON.stringify({ protocol: "dsh-chat/2", kind: "session.history", ...grant, peerId: "A" }) }), /denied/);
@@ -90,17 +90,17 @@ test("paired devices start empty; grants persist, are exact, and are erased on u
   await B.chat.close();
   assert.equal(B.weave.policy, null);
   B.chat = B.open();
-  assert.deepEqual(await B.chat.sessionGrants(), [{ ...grant, access: "read" }]);
+  assert.deepEqual(await B.chat.workspaceGrants(), [{ ...project, access: "read" }]);
   B.weave.trusted.delete("A");
   await B.weave.forget("A");
   B.weave.trusted.add("A");
-  assert.deepEqual(await B.chat.sessionGrants(), []);
+  assert.deepEqual(await B.chat.workspaceGrants(), []);
   await assert.rejects(A.chat.remoteHistory(address), /denied/);
 });
 
 test("history uses only current user and model text plus the requesting peer's relay", async (t) => {
   const { A, B } = await setup(t);
-  await B.chat.setSessionGrant({ ...grant, access: "read" });
+  await B.chat.setWorkspaceGrant({ ...project, access: "read" });
   B.surface.inheritedEventCount = 1;
   B.surface.events = [user(0, "parent"), user(1, "question"), user(2, "private context", "session-reference"),
     { ...user(3, "summary"), surfaceOp: { op: "replace" } },
@@ -125,7 +125,7 @@ test("history uses only current user and model text plus the requesting peer's r
 
 test("send checks archive state and revocation also stops in-flight reads", async (t) => {
   const { A, B } = await setup(t);
-  await B.chat.setSessionGrant({ ...grant, access: "send" });
+  await B.chat.setWorkspaceGrant({ ...project, access: "send" });
   assert.equal((await A.chat.remoteHistory(address)).canSend, true);
   assert.deepEqual(await A.chat.remoteSend({ ...address, text: "hello", from: "owner", to: "another" }), { delivered: true });
   assert.deepEqual(B.deliveries[0].slice(0, 3), ["rooms:A", "s", "hello"]);
@@ -140,7 +140,7 @@ test("send checks archive state and revocation also stops in-flight reads", asyn
   B.ctx.sessionQuery.readSurface = () => { started.resolve(); return unblock.promise; };
   const pending = assert.rejects(A.chat.remoteHistory(address));
   await started.promise;
-  await B.chat.setSessionGrant({ ...grant, access: "none" });
+  await B.chat.setWorkspaceGrant({ ...project, access: "none" });
   unblock.resolve(B.surface);
   await pending;
   await assert.rejects(A.chat.remoteSend({ ...address, text: "no" }), /denied/);
@@ -152,10 +152,10 @@ test("room invitations and delivery require send; history/context stay after joi
   const post = (text, mentions) => A.chat.send({ roomId: room.id, author: "host", text, mentions });
   await post("before joining");
   const member = { kind: "remote", ...address };
-  await B.chat.setSessionGrant({ ...grant, access: "read" });
+  await B.chat.setWorkspaceGrant({ ...project, access: "read" });
   await assert.rejects(A.chat.addMember(room.id, member), /denied/);
   assert.equal((await A.chat.listRooms())[0].members.length, 1);
-  await B.chat.setSessionGrant({ ...grant, access: "send" });
+  await B.chat.setWorkspaceGrant({ ...project, access: "send" });
   await A.chat.addMember(room.id, member);
   await post("quoted @all");
   assert.deepEqual((await B.chat.messages(room.id)).map((row) => row.text), ["quoted @all"]);
@@ -169,7 +169,7 @@ test("room invitations and delivery require send; history/context stay after joi
   const reply = await B.chat.send({ roomId: room.id, author: "s", text: "host", mentions: ["session:host"] });
   assert.equal(reply.deliveries[0].status, "failed");
   assert.equal(A.deliveries.length, 0);
-  await B.chat.setSessionGrant({ ...grant, access: "none" });
+  await B.chat.setWorkspaceGrant({ ...project, access: "none" });
   assert.equal((await post("revoked", ["all"])).deliveries[0].status, "failed");
   assert.equal(B.deliveries.length, 1);
 });
@@ -177,10 +177,8 @@ test("room invitations and delivery require send; history/context stay after joi
 test("broadcast to two grants on one device uses distinct recipient ids and bounded context", async (t) => {
   const { A, B } = await setup(t);
   const room = await A.chat.createRoom({ name: "group" });
-  for (const sessionId of ["one", "two"]) {
-    await B.chat.setSessionGrant({ ...grant, sessionId, access: "send" });
-    await A.chat.addMember(room.id, { kind: "remote", ...address, sessionId });
-  }
+  await B.chat.setWorkspaceGrant({ hostId: "A", workspaceId: "w2", access: "send" });
+  for (const sessionId of ["one", "two"]) await A.chat.addMember(room.id, { kind: "remote", ...address, sessionId });
   const ids = []; const send = A.weave.sendTo;
   A.weave.sendTo = (frame) => { ids.push(frame.id); return send(frame); };
   for (let i = 0; i < 7; ++i) await A.chat.send({ roomId: room.id, author: "human", text: `row${i}` + "-".repeat(310) + "TAIL" });
@@ -200,7 +198,7 @@ test("Cordis exposes owner Fetch controls, not agent tools or Typert grant metho
   await root.plugin((ctx) => {
     ctx.provide("connection", { fetch: { register(route) { fetchRoute = route; return () => {}; } } });
     ctx.provide("tools", { register(tool) { tools.push(tool); } });
-    ctx.provide("workspaceRegistry", { archivedSessionIds: [] });
+    ctx.provide("workspaceRegistry", { archivedSessionIds: [], list: () => [{ id: "w1", title: "One", sessionIds: ["s"] }], get: id => id === "w1" ? { id: "w1", title: "One", sessionIds: ["s"] } : undefined });
     ctx.provide("sessions", {}); ctx.provide("sessionTitle", {}); ctx.provide("sessionPersistence", {list:async()=>[{id:'s',agentPreset:'standard'}]});
     ctx.provide("sessionQuery", { readSurface: async () => ({ session: { id: "s" }, events: [user(0, "hello")], inheritedEventCount: 0 }) });
     ctx.provide("dshBridge", { status: async () => ({ state: "idle" }) });
@@ -211,14 +209,15 @@ test("Cordis exposes owner Fetch controls, not agent tools or Typert grant metho
   });
   await root.plugin(plugin, { path: join(dir, "rooms.json") });
   assert.equal(root.get("dshChat").setSessionGrant, undefined);
+  assert.equal(root.get("dshChat").setWorkspaceGrant, undefined);
   assert.equal(tools.length, 4);
   const api = async (endpoint, args) => (await fetchRoute.fetch({ json: async () => ({ endpoint, args }) })).json();
   const frame = (kind) => ({ peerId: "A", to: "dsh-chat/2", text: JSON.stringify({ protocol: "dsh-chat/2", kind, ...grant, access: "send" }) });
   assert.equal(await receive(frame("setSessionGrant")), false);
-  assert.deepEqual(await api("sessionGrants"), { ok: true, value: [] });
-  const row = { ...grant, access: "read" };
-  assert.deepEqual(await api("setSessionGrant", row), { ok: true, value: [row] });
+  assert.deepEqual(await api("workspaceGrants"), { ok: true, value: [] });
+  const row = { ...project, access: "read" };
+  assert.deepEqual(await api("setWorkspaceGrant", row), { ok: true, value: [row] });
   assert.deepEqual((await receive(frame("session.history"))).result, { canSend: false, messages: [{ role: "user", text: "hello" }] });
-  assert.deepEqual(await api("setSessionGrant", { ...grant, access: "none" }), { ok: true, value: [] });
+  assert.deepEqual(await api("setWorkspaceGrant", { ...project, access: "none" }), { ok: true, value: [] });
   await assert.rejects(receive(frame("session.history")), /denied/);
 });

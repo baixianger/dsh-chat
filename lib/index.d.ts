@@ -5,9 +5,9 @@ export declare const DSH_CHAT_STAGE: "room-sessions";
 export declare const name = "dsh-chat";
 export declare const inject: readonly ["connection", "tools", "dshBridge", "sessions", "workspaceRegistry", "sessionTitle", "sessionPersistence"];
 export interface DshChatOperationOptions { signal?: AbortSignal; }
-export interface DshChatConfig { path?: string; }
+export interface DshChatConfig { path?: string; teamAgentsDir?: string; }
 export interface SessionAddress { hostId: string; sessionId: string; }
-export interface SessionGrant extends SessionAddress { access: "read" | "send"; }
+export interface WorkspaceGrant { hostId: string; workspaceId: string; access: "read" | "send"; }
 export declare const Config: import("@standard-schema/spec").StandardSchemaV1<unknown, DshChatConfig>;
 /** One logical RPC failure carried in the `RpcResult` error branch. */
 export interface DshChatRpcFailure { code: string; message: string; details: object; }
@@ -38,8 +38,8 @@ export declare class DshChatService {
   close(): Promise<void>;
   humanProfile(options?: DshChatOperationOptions): Promise<HumanProfile>;
   setHumanProfile(args: HumanDetails, options?: DshChatOperationOptions): Promise<HumanProfile>;
-  sessionGrants(options?: DshChatOperationOptions): Promise<SessionGrant[]>;
-  setSessionGrant(args: SessionAddress & { access: "read" | "send" | "none" }, options?: DshChatOperationOptions): Promise<SessionGrant[]>;
+  workspaceGrants(options?: DshChatOperationOptions): Promise<WorkspaceGrant[]>;
+  setWorkspaceGrant(args: { hostId: string; workspaceId: string; access: "read" | "send" | "none" }, options?: DshChatOperationOptions): Promise<WorkspaceGrant[]>;
   remoteHistory(args: SessionAddress, options?: DshChatOperationOptions): Promise<{ messages: { role: "user" | "assistant"; text: string }[]; canSend: boolean }>;
   remoteSend(args: SessionAddress & { text: string }, options?: DshChatOperationOptions): Promise<{ delivered: true }>;
   subscribe(listener: (event: unknown) => void): () => void;

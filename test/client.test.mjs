@@ -103,7 +103,7 @@ async function harness(t) {
     endpoints: { endpoints: [{ hostId: "mac" }, { hostId: "cold", state: "offline" }] },
     remoteSessions: [{ hostId: "mac", hostName: "Mini", workspaces: [{ id: "w", title: "Project", sessions: [{ id: "same", title: "Remote", access: "send" }] }] }],
     remoteHistory: { canSend: true, messages: [{ role: "user", text: "hello" }, { role: "assistant", text: "response" }] },
-    pairCode: { code: "fixture", hostId: "1".repeat(64) }, routes: { lan: false, tailscale: false, bonjour: false, local: [], discovered: [] }, sessionGrants: [], setSessionGrant: []
+    pairCode: { code: "fixture", hostId: "1".repeat(64) }, routes: { lan: false, tailscale: false, bonjour: false, local: [], discovered: [] }, workspaceGrants: [], setWorkspaceGrant: []
   };
   globalThis.window = { __ModuleLoader__: { load(entry) { plugin = entry.factory(requireClient(new Proxy({}, { get: (_, key) => react[key] }))); } } };
   try { await import(`../lib/client.js?fixture=${Math.random()}`); } finally { delete globalThis.window; }
@@ -271,10 +271,12 @@ test("pairing accepts a legacy ticket via Weave; grants are scoped to one device
   nodes(pair()).find(n => n.type === "textarea" && !n.props.readOnly).props.onChange({ target: { value: "peer-ticket" } });
   await nodes(pair()).find(n => n.type === "button" && n.children.includes("trust")).props.onClick();
   assert.deepEqual(requests.find(r => r.endpoint === "trust"), { path: "/api/dsh-weave", endpoint: "trust", args: { ticket: "peer-ticket" } });
-  findByAriaLabel(render(), "deviceSettings: Mini · mac").props.onClick();
-  const config = child("DeviceSettings"); config(); await new Promise(resolve => setImmediate(resolve));
-  nodes(config()).find(n => n.type === "select").props.onChange({ target: { value: "read" } });
-  assert.deepEqual(requests.find(r => r.endpoint === "setSessionGrant").args, { hostId: "mac", sessionId: "same", access: "read" });
+  findByAriaLabel(render(), "more").props.onClick();
+  findByAriaLabel(render(), "sharePermissions").props.onClick();
+  const share = child("SharePermissions"); share(); await settle();
+  nodes(share()).find(n => n.type === "button" && n.children.includes("Mini")).props.onClick();
+  nodes(share()).find(n => n.type === "select").props.onChange({ target: { value: "read" } });
+  assert.deepEqual(requests.find(r => r.endpoint === "setWorkspaceGrant").args, { hostId: "mac", workspaceId: "w", access: "read" });
 });
 
 const button = (render, label) => nodes(render()).find(n => n.type === "button" && n.children.includes(label));
@@ -325,7 +327,7 @@ test("More menu supports keyboard navigation, Escape and outside dismissal", asy
   trigger.props.onKeyDown(key('ArrowUp'));
   const menu = () => nodes(render()).find(n=>n.props.role==='menu');
   const opened = menu();
-  assert.deepEqual(nodes(opened).filter(n=>n.props.role==='menuitem').map(n=>n.props['aria-label']),['pair','localPermissionsTitle','networkTitle']);
+  assert.deepEqual(nodes(opened).filter(n=>n.props.role==='menuitem').map(n=>n.props['aria-label']),['pair','sharePermissions','networkTitle']);
   // The fake renderer does not mount DOM nodes. Attach the stub and reopen.
   opened.props.ref.current = panel;
   more().props.onClick();
@@ -344,8 +346,9 @@ test('local policy saves only on submit, and the device grant editor explains th
   const fixture = await harness(t);
   const {render, child, requests, responses} = fixture;
   findByAriaLabel(render(), 'more').props.onClick();
-  findByAriaLabel(render(), 'localPermissionsTitle').props.onClick();
-  const edit = child('LocalPermissions'); edit(); await settle();
+  findByAriaLabel(render(), 'sharePermissions').props.onClick();
+  const share = child('SharePermissions'); share(); await settle();
+  const edit = child('LocalPermissions', share); edit(); await settle();
   assert.deepEqual(requests.find(r=>r.endpoint==='localPolicy'),{path:'/api/dsh-chat',endpoint:'localPolicy',args:{}});
   const radios = () => nodes(edit()).filter(n=>n.props.type==='radio');
   const invites = () => nodes(edit()).find(n=>n.props.type==='checkbox');
@@ -357,11 +360,13 @@ test('local policy saves only on submit, and the device grant editor explains th
   assert.deepEqual(requests.find(r=>r.endpoint==='setLocalPolicy').args,{direct:'none',invites:false});
   assert.ok(!nodes(render()).some(n=>n.type==='dialog'));
   responses.localPolicy={direct:'none',invites:false};
-  responses.sessionGrants=[{sessionId:'same',hostId:'mac',access:'send'}];
-  const config=await openDevice(fixture,'deviceSettings: Mini · mac');
-  assert.equal(nodes(config()).find(n=>n.props.className==='dshChatPolicyLimit').children.join(''),'capNone capInvites');
-  assert.equal(nodes(config()).find(n=>n.type==='select').props.value,'send');
-  assert.ok(!requests.some(r=>r.endpoint==='setSessionGrant'));
+  responses.workspaceGrants=[{hostId:'mac',workspaceId:'w',access:'send'}];
+  findByAriaLabel(render(), 'more').props.onClick();
+  findByAriaLabel(render(), 'sharePermissions').props.onClick();
+  const again = child('SharePermissions'); again(); await settle();
+  nodes(again()).find(n => n.type === "button" && n.children.includes("Mini")).props.onClick();
+  assert.equal(nodes(again()).find(n=>n.type==='select').props.value,'send');
+  assert.ok(!requests.some(r=>r.endpoint==='setWorkspaceGrant'));
 });
 
 test("native dialogs preserve the active direct thread, restore focus and do not replace its draft", async t => {
@@ -374,8 +379,8 @@ test("native dialogs preserve the active direct thread, restore focus and do not
   const events = [];
   const trigger = { isConnected: true, focus: () => events.push("focus") };
   const currentDialog = () => nodes(render()).find(n => n.type === "dialog");
-  for (const title of ["deviceSettings", "pair", "networkTitle", "localPermissionsTitle", "profileTitle"]) {
-    if (["pair", "networkTitle", "localPermissionsTitle"].includes(title)) {
+  for (const title of ["deviceSettings", "pair", "networkTitle", "sharePermissions", "profileTitle"]) {
+    if (["pair", "networkTitle", "sharePermissions"].includes(title)) {
       const more = findByAriaLabel(render(),"more");
       more.props.ref.current = trigger;
       more.props.onClick();
@@ -389,7 +394,7 @@ test("native dialogs preserve the active direct thread, restore focus and do not
     assert.equal(dialog.props.ref.current.open, true);
     assert.equal(thread().type, original.type);
     assert.equal(thread().props.key, original.props.key);
-    const component = ({profileTitle:"LocalProfile", networkTitle:"NetworkSettings",localPermissionsTitle:"LocalPermissions"})[title] ?? "DeviceSettings";
+    const component = ({profileTitle:"LocalProfile", networkTitle:"NetworkSettings",sharePermissions:"SharePermissions"})[title] ?? "DeviceSettings";
     assert.ok(nodes(dialog).some(n => n.type.name === component));
     dialog.props.onClick({ target: {}, currentTarget: dialog });
     assert.ok(currentDialog(), "clicking content keeps dialog open");

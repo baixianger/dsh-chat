@@ -23,7 +23,8 @@ async function fixture(t) {
         return peer.weave.incoming({...frame,peerId:id});
       }
     };
-    const ctx = {dshWeave:weave,workspaceRegistry:{archivedSessionIds:[]},dshBridge:{status: async () => ({state:'idle'}),deliverExternal(...args) { calls.push([id,...args]); }}};
+    const ws={id:'w1',title:'One',sessionIds:['worker']};
+    const ctx = {dshWeave:weave,workspaceRegistry:{archivedSessionIds:[],list:()=>[ws],get:x=>x==='w1'?ws:undefined},dshBridge:{status: async () => ({state:'idle'}),deliverExternal(...args) { calls.push([id,...args]); }}};
     ctx.sessionPersistence={list:async()=>[{id:'worker'}]};
     const chat = new DshChatService(ctx,{path:join(dir,`${id}.json`)});
     chat.attachWeave(); await chat.ready;
@@ -32,7 +33,7 @@ async function fixture(t) {
     return chat;
   };
   const a = await open('a'), b = await open('b');
-  await b.setSessionGrant({hostId:'a',sessionId:'worker',access:'send'});
+  await b.setWorkspaceGrant({hostId:'a',workspaceId:'w1',access:'send'});
   return {a,b,open,calls,nodes};
 }
 const remote = {kind:'remote',hostId:'b',sessionId:'worker'};

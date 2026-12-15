@@ -100,12 +100,13 @@ async function paired(t) {
         return nodes[frame.hostId].weave.receive({...frame,text:JSON.stringify(payload),peerId:id});
       }
     };
-    const chat = new DshChatService({dshWeave:weave,workspaceRegistry:{archivedSessionIds:[]},sessionPersistence:{list:async()=>[{id:'agent'}]},dshBridge:{status:async()=>({state:'idle'})}},{path:join(folder,id+'.json')});
+    const ws={id:'w1',title:'One',sessionIds:['agent']};
+    const chat = new DshChatService({dshWeave:weave,workspaceRegistry:{archivedSessionIds:[],list:()=>[ws],get:x=>x==='w1'?ws:undefined},sessionPersistence:{list:async()=>[{id:'agent'}]},dshBridge:{status:async()=>({state:'idle'})}},{path:join(folder,id+'.json')});
     t.after(()=>chat.close());
     chat.attachWeave(); await chat.ready;
     nodes[id]={chat,weave};
   }
-  await nodes.peer.chat.setSessionGrant({hostId:'owner',sessionId:'agent',access:'send'});
+  await nodes.peer.chat.setWorkspaceGrant({hostId:'owner',workspaceId:'w1',access:'send'});
   await nodes.peer.chat.setHumanProfile(profile);
   return nodes;
 }
