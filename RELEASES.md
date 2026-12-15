@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.67 · 2026-12-15
+
+Settings pass. 共享与权限 drops its second-level sidebar: 本机上限, each project and each paired machine are now expandable rows in place (a project shows only its sessions and per-machine access; a machine expands to its settings) — local limits and machine settings load when their row is opened. The 配对 section gains 本机名称: the machine's friendly name (default: system hostname) is editable and persisted next to the weave identity, and serial-like host ids are no longer shown in the UI. Saving local permissions, the profile, a pairing ticket or a direct route no longer closes the settings dialog — it stays open with an in-place 「已保存」 acknowledgement until dismissed with ×.
+
 ## 0.1.0-rc.66 · 2026-12-15
 
 Room data ownership pass. TeamAgent directories are now <teamAgentsDir>/<roomId> (a legacy team-agents/<roomId> directory is moved on first use). The room's chat transcript lives there as messages.jsonl, appended by the host and authoritative on load (old rooms.json messages seed it; the documents list skips it); the Team owner mirrors its timeline there too. Only the host can delete its room — including a Team: deletion archives the room directory, writes an audit entry, tells linked peers to drop their cache (room.deleted), and leaves a signed tombstone that offline Team peers pick up on their next sync. Linked-room caches expire after 30 days without host contact; removals are audited.

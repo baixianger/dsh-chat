@@ -326,7 +326,7 @@ test("pairing accepts a legacy ticket via Weave; grants are scoped to one device
   findByAriaLabel(render(), "sharePermissions").props.onClick();
   const settings2 = child("RoomsSettings"); settings2();
   const share = child("SharePermissions", settings2); share(); await settle();
-  nodes(share()).find(n => n.type === "button" && n.children.includes("Local")).props.onClick();
+  expandShare(share, 'Local');
   assert.ok(nodes(share()).some(n => n.children.includes("Alice")), 'the project lists its sessions');
   assert.ok(nodes(share()).some(n => n.children.includes("mac")) === false, 'machines are labelled by name, not by host id');
   nodes(share()).find(n => n.type === "select").props.onChange({ target: { value: "read" } });
@@ -407,6 +407,8 @@ test('local policy saves only on submit, and the device grant editor explains th
   findByAriaLabel(render(), 'sharePermissions').props.onClick();
   const settings = child('RoomsSettings'); settings();
   const share = child('SharePermissions', settings); share(); await settle();
+  assert.equal(nodes(share()).some(n => n.type.name === 'LocalPermissions'), false, 'local limits load only when expanded');
+  expandShare(share, 'localCap');
   const edit = child('LocalPermissions', share); edit(); await settle();
   assert.deepEqual(requests.find(r=>r.endpoint==='localPolicy'),{path:'/api/dsh-chat',endpoint:'localPolicy',args:{}});
   const radios = () => nodes(edit()).filter(n=>n.props.type==='radio');
@@ -417,14 +419,15 @@ test('local policy saves only on submit, and the device grant editor explains th
   assert.ok(!requests.some(r=>r.endpoint==='setLocalPolicy'));
   await edit().props.onSubmit({preventDefault(){}});
   assert.deepEqual(requests.find(r=>r.endpoint==='setLocalPolicy').args,{direct:'none',invites:false});
-  assert.ok(!nodes(render()).some(n=>n.type==='dialog'));
+  assert.ok(nodes(render()).some(n=>n.type==='dialog'), 'saving keeps the settings dialog open');
+  assert.ok(nodes(edit()).some(n => n.children.includes('saved')), 'the save is acknowledged in place');
   responses.localPolicy={direct:'none',invites:false};
   responses.workspaceGrants=[{hostId:'mac',workspaceId:'w',access:'send'}];
   findByAriaLabel(render(), 'more').props.onClick();
   findByAriaLabel(render(), 'sharePermissions').props.onClick();
   const settings2 = child('RoomsSettings'); settings2();
   const again = child('SharePermissions', settings2); again(); await settle();
-  nodes(again()).find(n => n.type === "button" && n.children.includes("Local")).props.onClick();
+  expandShare(again, 'Local');
   assert.equal(nodes(again()).find(n=>n.type==='select').props.value,'send');
   assert.ok(!requests.some(r=>r.endpoint==='setWorkspaceGrant'));
 });
@@ -565,7 +568,7 @@ test("adding a Tailscale route to a paired device pins its key and never request
   const settings = fixture.child("RoomsSettings"); settings();
   const share = fixture.child("SharePermissions", settings); share(); await settle();
   assert.ok(!nodes(share()).some(n => n.type.name === "DeviceSettings"), 'machine settings load only when the machine is picked');
-  nodes(share()).find(n => n.type === "button" && n.children.includes("bbbbbbbbbbbb")).props.onClick();
+  expandShare(share, 'bbbbbbbbbbbb');
   const deviceSettings = fixture.child("DeviceSettings", share); deviceSettings(); await settle();
   const rows = nodes(deviceSettings()).filter(n => n.type === "li");
   assert.deepEqual(rows.map(n => n.children[0]), ["lan · activeRoute · 2 ms", "Iroh · inactiveRoute"]);
@@ -765,6 +768,8 @@ test('group avatar is stable across renames and profile edits only send local fi
   await edit().props.onSubmit({preventDefault(){}});
   assert.deepEqual(requests.find(r=>r.endpoint==='setHumanProfile').args,{avatar:11,name:'Nora W',deviceName:'Studio'});
   assert.equal(requests.filter(r=>r.endpoint==='avatarCatalog').length,1);
+  assert.ok(nodes(render()).some(n=>n.type==='dialog'), 'saving the profile keeps the settings dialog open');
+  assert.ok(nodes(edit()).some(n=>n.children.includes('saved')));
 });
 
 /** A React double that runs hook bodies across one render pass. */
@@ -822,6 +827,15 @@ function findByType(node, type) {
 }
 
 const tabsOf = (tree) => findByType(tree, "segmentedTabs");
+const textOf = node => Array.isArray(node) ? node.map(textOf).join(' ')
+  : typeof node === 'string' ? node
+  : node?.children ? node.children.map(textOf).join(' ') : '';
+function expandShare(share, label) {
+  const row = nodes(share()).find(n => n.type === 'details' && n.props.className === 'dshChatShareBlock' && textOf(n.children[0]).includes(label));
+  assert.ok(row, `share row ${label}`);
+  row.props.onToggle({ currentTarget: { open: true } });
+  return row;
+}
 
 /** Walk a rendered tree for the first element carrying one aria-label. */
 function findByAriaLabel(node, label) {
@@ -845,23 +859,21 @@ test("the room transport is the host's /api Fetch route", async () => {
   assert.doesNotMatch(source, /rpc\.call\(/, "no call depends on the unmounted channel transport");
 });
 
-test('share permissions: the sidebar lists projects and machines; a project shows sessions then machine access', async t => {
-  const { render, child, requests, responses } = await harness(t);
+test('share permissions expands a project in place and a machine opens its settings, with no inner sidebar', async t => {
+  const { render, child, requests } = await harness(t);
   findByAriaLabel(render(), 'more').props.onClick();
   findByAriaLabel(render(), 'sharePermissions').props.onClick();
   const settings = child('RoomsSettings'); settings();
   const share = child('SharePermissions', settings); share(); await settle();
-  const nav = () => nodes(share()).find(n => n.props.className === 'dshChatShareNav');
-  const buttons = () => nodes(nav()).filter(n => n.type === 'button');
-  assert.deepEqual(buttons().map(n => n.children[0]), ['localCap', 'Local', 'Mini', 'cold']);
-  assert.ok(nav().children.some(n => n.children?.includes('projects')));
-  assert.ok(nav().children.some(n => n.children?.includes('devices')));
-  buttons()[1].props.onClick();
+  assert.equal(nodes(share()).some(n => n.props.className === 'dshChatShareNav'), false, 'no second-level sidebar');
+  const rows = () => nodes(share()).filter(n => n.type === 'details' && n.props.className === 'dshChatShareBlock');
+  assert.deepEqual(rows().map(row => textOf(row.children[0])), ['localCap', 'Local 1', 'Mini', 'cold']);
+  expandShare(share, 'Local');
   assert.ok(nodes(share()).some(n => n.children.includes('Alice')), 'the project lists its sessions');
   const access = () => nodes(share()).filter(n => n.props.className === 'dshChatAccess');
   assert.deepEqual(access().map(l => l.children[0].children[0]), ['Mini', 'cold']);
-  buttons()[2].props.onClick();
-  assert.ok(nodes(share()).some(n => n.type.name === 'DeviceSettings'), 'a machine opens its settings in the body');
+  expandShare(share, 'Mini');
+  assert.ok(nodes(share()).some(n => n.type.name === 'DeviceSettings'), 'a machine opens its settings in the row');
   assert.equal(nodes(share()).some(n => n.props.className === 'dshChatAccess'), false);
   assert.ok(!requests.some(r => r.endpoint === 'setWorkspaceGrant'));
 });
@@ -941,4 +953,23 @@ test('room settings list and create this room webhooks', async t => {
   assert.deepEqual(call.args, { source: 'github', target: { kind: 'room-member', roomId: 'one', sessionId: 'same' }, mode: 'wake', filter: ['*'] });
   assert.ok(nodes(hooks()).some(n => n.children.includes('https://hook.example/hooks/h3')));
   assert.ok(nodes(hooks()).some(n => n.children.includes('s3cret')));
+});
+
+
+test("the pairing section edits this machine's name and keeps the dialog open after saving", async t => {
+  const { render, child, requests, responses } = await harness(t);
+  responses.hostName = { hostName: 'Studio' };
+  responses.setHostName = { hostName: 'Atelier' };
+  findByAriaLabel(render(), 'more').props.onClick();
+  findByAriaLabel(render(), 'pair').props.onClick();
+  const settings = child('RoomsSettings'); settings();
+  const pair = child('DeviceSettings', settings); pair(); await settle();
+  assert.equal(findByAriaLabel(pair(), 'hostNameLabel').props.value, 'Studio');
+  assert.ok(!nodes(pair()).some(n => n.type === 'code' && String(n.children[0]).length === 64), 'no serial-like key line');
+  findByAriaLabel(pair(), 'hostNameLabel').props.onChange(field('Atelier'));
+  await button(pair, 'profileSave').props.onClick();
+  await settle();
+  assert.deepEqual(requests.find(r => r.path === '/api/dsh-weave' && r.endpoint === 'setHostName').args, { hostName: 'Atelier' });
+  assert.ok(nodes(settings()).some(n => n.type.name === 'DeviceSettings'), 'saving keeps the dialog open');
+  assert.ok(nodes(pair()).some(n => n.children.includes('saved')));
 });
