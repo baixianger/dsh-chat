@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.66 · 2026-12-15
+
+Room data ownership pass. TeamAgent directories are now <teamAgentsDir>/<roomId> (a legacy team-agents/<roomId> directory is moved on first use). The room's chat transcript lives there as messages.jsonl, appended by the host and authoritative on load (old rooms.json messages seed it; the documents list skips it); the Team owner mirrors its timeline there too. Only the host can delete its room — including a Team: deletion archives the room directory, writes an audit entry, tells linked peers to drop their cache (room.deleted), and leaves a signed tombstone that offline Team peers pick up on their next sync. Linked-room caches expire after 30 days without host contact; removals are audited.
+
 ## 0.1.0-rc.65 · 2026-12-15
 
 The room header always shows the TeamAgent's session chip first, then the other member sessions; before, a TeamAgent that joined late could fall into the overflow menu while earlier members stayed visible.

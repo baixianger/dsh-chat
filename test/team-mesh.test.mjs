@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { generateKeyPairSync, sign, verify } from 'node:crypto';
@@ -26,7 +26,7 @@ async function fixture(t) {
     const ws={id:'w1',title:'One',sessionIds:['worker']};
     const ctx = {dshWeave:weave,workspaceRegistry:{archivedSessionIds:[],list:()=>[ws],get:x=>x==='w1'?ws:undefined},dshBridge:{status: async () => ({state:'idle'}),deliverExternal(...args) { calls.push([id,...args]); }}};
     ctx.sessionPersistence={list:async()=>[{id:'worker'}]};
-    const chat = new DshChatService(ctx,{path:join(dir,`${id}.json`)});
+    const chat = new DshChatService(ctx,{path:join(dir,`${id}.json`),teamAgentsDir:join(dir,`agents-${id}`)});
     chat.attachWeave(); await chat.ready;
     nodes[id] = {chat,weave};
     t.after(() => chat.close());
@@ -96,4 +96,18 @@ test('only the Team owner deletes it; an offline peer drops its replica from the
   await b.syncTeam(id);
   assert.equal((await b.listRooms()).length, 0, 'the peer drops its replica after the tombstone');
   await assert.rejects(b.syncTeam(id), /unknown Team/);
+});
+
+
+test("the Team owner mirrors its timeline into the room's TeamAgent directory", async t => {
+  const { a, b } = await fixture(t);
+  const { id } = await a.createRoom({ name: 'Mirror', members: [{ kind: 'session', sessionId: 'owner' }] });
+  await a.enableTeam(id);
+  await a.addMember(id, remote);
+  await a.send({ roomId: id, author: 'human', text: 'owner line', mentions: [] });
+  await b.send({ roomId: id, author: 'worker', text: 'peer line', mentions: [] });
+  await a.syncTeam(id);
+  const lines = (await readFile(join(a.agentsRoot, id, 'messages.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(lines.map(line => line.text), ['owner line', 'peer line']);
+  await assert.rejects(readFile(join(b.agentsRoot, id, 'messages.jsonl')), 'a peer keeps no transcript of the owner\'s room');
 });
