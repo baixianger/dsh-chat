@@ -79,3 +79,21 @@ test('signed ACL and posts reject tampering; history consent cannot be widened o
   await a.removeMember(id,remote);
   await assert.rejects(b.send({roomId:id,author:'human',text:'no'}),/revoked/);
 });
+
+test('only the Team owner deletes it; an offline peer drops its replica from the tombstone on the next sync', async t => {
+  const { a, b, nodes } = await fixture(t);
+  const { id } = await a.createRoom({ name: 'Doomed', members: [{ kind: 'session', sessionId: 'owner' }] });
+  await a.enableTeam(id);
+  await a.addMember(id, remote);
+  await a.syncTeam(id);
+  assert.equal((await b.listRooms()).length, 1);
+  await assert.rejects(b.deleteTeamRoom(id), /owner/);
+  nodes.b.offline = true;
+  await a.deleteTeamRoom(id);
+  assert.equal((await a.listRooms()).length, 0);
+  assert.ok(a.teams.deleted(id), 'the owner keeps the signed tombstone');
+  nodes.b.offline = false;
+  await b.syncTeam(id);
+  assert.equal((await b.listRooms()).length, 0, 'the peer drops its replica after the tombstone');
+  await assert.rejects(b.syncTeam(id), /unknown Team/);
+});

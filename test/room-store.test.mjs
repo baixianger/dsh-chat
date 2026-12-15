@@ -426,3 +426,37 @@ test("a pre-transcript room seeds its transcript from rooms.json on load", async
   assert.deepEqual(lines.map(line => line.text), ["legacy"]);
   await service.close();
 });
+
+test("the host deletes its room; the guest drops its cache on notice and the TTL sweep records stale caches", async () => {
+  const listeners = { host: new Set(), guest: new Set() };
+  const makeWeave = (side) => ({
+    subscribe(listener) { listeners[side].add(listener); return () => listeners[side].delete(listener); },
+    async sendTo(frame) {
+      let result;
+      for (const listener of listeners[frame.hostId]) { const outcome = await listener({ ...frame, peerId: side, receivedAt: Date.now() }); if (outcome?.result !== undefined) result = outcome.result; }
+      return { delivered: true, result };
+    }
+  });
+  const host = new DshChatService({ dshWeave: makeWeave("host"), dshBridge: { deliverExternal() {} } }, { path: join(await mkdtemp(join(tmpdir(), "dsh-chat-del-")), "host.json") });
+  const guest = new DshChatService({ dshWeave: makeWeave("guest"), dshBridge: { deliverExternal() {} } }, { path: join(await mkdtemp(join(tmpdir(), "dsh-chat-del-")), "guest.json") });
+  host.attachWeave(); guest.attachWeave();
+  const room = await host.createRoom({ name: "Doomed", members: [{ kind: "session", sessionId: "host-session" }] });
+  await host.addMember(room.id, { kind: "remote", hostId: "guest", sessionId: "guest-session", alias: "Guest", hostName: "studio-mini" });
+  await guest.resolveRoom(room.id);
+  await guest.messages(room.id);
+  assert.equal(guest.state.rooms.length, 1);
+  await host.deleteRoom(room.id);
+  assert.equal(guest.state.rooms.length, 0, "the guest drops the cached room when the host deletes it");
+  assert.ok(guest.audit().some(entry => entry.kind === "cache-removed" && entry.reason === "host-deleted" && entry.roomId === room.id));
+  assert.ok(host.audit().some(entry => entry.kind === "room-deleted" && entry.roomId === room.id));
+
+  const second = await host.createRoom({ name: "Stale", members: [{ kind: "session", sessionId: "host-session" }] });
+  await host.addMember(second.id, { kind: "remote", hostId: "guest", sessionId: "guest-session", alias: "Guest", hostName: "studio-mini" });
+  await guest.resolveRoom(second.id);
+  await guest.messages(second.id);
+  guest.state.rooms[0].lastSeenAt = Date.now() - 31 * 24 * 60 * 60 * 1000;
+  await guest.retryPendingDeliveries();
+  assert.equal(guest.state.rooms.length, 0, "a cache not seen for the TTL is swept");
+  assert.ok(guest.audit().some(entry => entry.kind === "cache-removed" && entry.reason === "ttl" && entry.roomId === second.id));
+  await host.close(); await guest.close();
+});

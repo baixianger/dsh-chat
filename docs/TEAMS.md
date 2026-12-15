@@ -51,3 +51,5 @@ Rooms 的设置都集中在「更多」打开的一个 ChatRooms 设置对话框
 本机房间文件旁的 `.teams.sqlite` 是长期保存的副本，包含成员策略、消息、游标和领取记录。WAL + FULL。新库建表前开启 `auto_vacuum=INCREMENTAL`。约每 15 分钟错峰在空闲时尝试，空闲页达到 64 时最多回收 128 页，并执行 PASSIVE checkpoint；繁忙就跳过。不会删除历史，也不承诺活跃数据占用下降。未加应用层磁盘加密，须保护本机账号、数据目录和备份。
 
 维护旧库：停用所有写入进程，做包含 WAL 的一致备份并验证能恢复，预留至少两倍库大小的可用空间。仅在维护窗口且 `PRAGMA auto_vacuum` 不是 2 时，事务外执行 `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;`，再检查 `PRAGMA integrity_check` 和模式。运行中不自动整库 VACUUM，不单独删除 WAL。
+
+删除与缓存：只有托管这间房的机器（host；分布式 Team 的 owner 即 host）能删它。删本地房会把它在 `teamAgentsDir` 里的目录移到 `.trash/`，并给远端成员发 `room.deleted`，对方立刻删本地缓存；删分布式 Team 会留下 owner 签名的 tombstone，离线成员下次 sync 时删副本（再 sync 会报 unknown Team）。其它机器上的 linked 房只是缓存：30 天没和 host 同步过（`lastSeenAt`）会被定时清理。每次删除与缓存清理由 `rooms.json` 的 `audit` 记录（最近 200 条：room-deleted / cache-removed，带 roomId、name、原因）。
