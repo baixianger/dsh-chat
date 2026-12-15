@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, stat } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -390,4 +390,39 @@ test("a mention of a logical member re-hosts it for local authors only", async (
   const before = asked.length;
   await assert.rejects(service.send({ roomId: room.id, author: "alice", text: "hi", mentions: ["team:manager"] }, { postingPeer: "peer" }), /does not match a room member/);
   assert.equal(asked.length, before);
+});
+
+
+test("a hosted room's transcript lives in its TeamAgent directory and survives a restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "dsh-chat-transcript-"));
+  const path = join(root, "rooms.json");
+  const teamAgentsDir = join(root, "team-agents");
+  const ctx = { dshBridge: { deliverExternal() {} } };
+  const first = new DshChatService(ctx, { path, teamAgentsDir });
+  const room = await first.createRoom({ name: "Transcript", members: [{ kind: "session", sessionId: "alice" }] });
+  await first.send({ roomId: room.id, author: "alice", text: "hello transcript" });
+  await first.close();
+  const transcript = join(teamAgentsDir, room.id, "messages.jsonl");
+  const lines = (await readFile(transcript, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, "hello transcript");
+  assert.equal(lines[0].deliveries, undefined, "delivery attempts are not part of the transcript");
+  const saved = JSON.parse(await readFile(path, "utf8"));
+  assert.deepEqual(saved.rooms[0].messages, [], "hosted rooms no longer duplicate their messages in rooms.json");
+
+  const second = new DshChatService(ctx, { path, teamAgentsDir });
+  assert.equal((await second.messages(room.id))[0].text, "hello transcript");
+  await second.close();
+});
+
+test("a pre-transcript room seeds its transcript from rooms.json on load", async () => {
+  const root = await mkdtemp(join(tmpdir(), "dsh-chat-transcript-migrate-"));
+  const path = join(root, "rooms.json");
+  const teamAgentsDir = join(root, "team-agents");
+  await writeFile(path, JSON.stringify({ version: 1, rooms: [{ id: "old", name: "Old", createdAt: 1, members: [], messages: [{ id: "m1", roomId: "old", author: "a", text: "legacy", sentAt: 1, mentions: [], deliveries: [] }], pendingDeliveries: [], cursor: 0, messageOffset: 0 }] }) + "\n", { mode: 0o600 });
+  const service = new DshChatService({}, { path, teamAgentsDir });
+  assert.equal((await service.messages("old"))[0].text, "legacy");
+  const lines = (await readFile(join(teamAgentsDir, "old", "messages.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(lines.map(line => line.text), ["legacy"]);
+  await service.close();
 });
