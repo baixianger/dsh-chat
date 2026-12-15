@@ -327,7 +327,7 @@ test("pairing accepts a legacy ticket via Weave; grants are scoped to one device
   const settings2 = child("RoomsSettings"); settings2();
   const share = child("SharePermissions", settings2); share(); await settle();
   expandShare(share, 'Local');
-  assert.ok(nodes(share()).some(n => n.children.includes("Alice")), 'the project lists its sessions');
+  assert.equal(nodes(share()).some(n => n.props.className === 'dshChatShareSessions'), false, 'no session list under a project');
   assert.ok(nodes(share()).some(n => n.children.includes("mac")) === false, 'machines are labelled by name, not by host id');
   nodes(share()).find(n => n.type === "select").props.onChange({ target: { value: "read" } });
   assert.deepEqual(requests.find(r => r.endpoint === "setWorkspaceGrant").args, { hostId: "mac", workspaceId: "w", access: "read" });
@@ -869,7 +869,7 @@ test('share permissions expands a project in place and a machine opens its setti
   const rows = () => nodes(share()).filter(n => n.type === 'details' && n.props.className === 'dshChatShareBlock');
   assert.deepEqual(rows().map(row => textOf(row.children[0])), ['localCap', 'Local 1', 'Mini', 'cold']);
   expandShare(share, 'Local');
-  assert.ok(nodes(share()).some(n => n.children.includes('Alice')), 'the project lists its sessions');
+  assert.equal(nodes(share()).some(n => n.props.className === 'dshChatShareSessions'), false, 'the expanded project shows machines, not a session list');
   const access = () => nodes(share()).filter(n => n.props.className === 'dshChatAccess');
   assert.deepEqual(access().map(l => l.children[0].children[0]), ['Mini', 'cold']);
   expandShare(share, 'Mini');

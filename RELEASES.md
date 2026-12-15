@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.68 · 2026-12-15
+
+共享与权限: an expanded project now shows only one row per paired machine with its access select (不共享 / 只读 / 读取并发消息). The session list is gone — permissions are project-level and every session in the project follows the same grant.
+
 ## 0.1.0-rc.67 · 2026-12-15
 
 Settings pass. 共享与权限 drops its second-level sidebar: 本机上限, each project and each paired machine are now expandable rows in place (a project shows only its sessions and per-machine access; a machine expands to its settings) — local limits and machine settings load when their row is opened. The 配对 section gains 本机名称: the machine's friendly name (default: system hostname) is editable and persisted next to the weave identity, and serial-like host ids are no longer shown in the UI. Saving local permissions, the profile, a pairing ticket or a direct route no longer closes the settings dialog — it stays open with an in-place 「已保存」 acknowledgement until dismissed with ×.
