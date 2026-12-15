@@ -147,14 +147,26 @@ test('group rail opens matching native and remote sessions without same-id fallb
   assert.ok(!nodes(chat()).some(n=>n.type.name==='MemberPane'));
 });
 
+test('the room sidebar is three tabs and keeps team administration under members', async t => {
+  const { child, responses } = await harness(t);
+  responses.teamState = { revision: 1, roles: [], tasks: [], runtime: null };
+  const chat = child('RoomChat');
+  assert.deepEqual(tabsOf(chat()).props.items.map(tab => tab.value), ['members', 'agenda', 'roomSettings']);
+  const pane = child('MemberPane', chat); pane(); await settle();
+  assert.ok(nodes(pane()).some(n => n.type.name === 'TeamAdmin'));
+  tabsOf(chat()).props.onChange('agenda');
+  const calendar = child('TeamCalendar', chat); calendar(); await settle();
+  assert.ok(nodes(calendar()).some(n => n.type === 'select'), 'tasks keep their status filter inside the calendar tab');
+});
+
 test('manager navigation rechecks the local registry at click time and never recreates archived sessions',async t=>{
   const {child,requests,opened,responses,archivedSessionIds}=await harness(t);
   responses.teamState={roomId:'one',revision:7,name:'Manager',summary:'',decisions:'',roles:[],tasks:[],runtime:'same'};
   responses.supervisorState={runtime:'missing',revision:1};
   const chat=child('RoomChat');
-  tabsOf(chat()).props.onChange('projectManage');
-  const calendar=child('TeamCalendar',chat);calendar();await new Promise(resolve=>setImmediate(resolve));
-  const panel=child('TeamManagement',calendar);panel();await new Promise(resolve=>setImmediate(resolve));
+  const pane=child('MemberPane',chat);pane();await new Promise(resolve=>setImmediate(resolve));
+  const admin=child('TeamAdmin',pane);admin();await new Promise(resolve=>setImmediate(resolve));
+  const panel=child('TeamManagement',admin);panel();await new Promise(resolve=>setImmediate(resolve));
   const buttons=nodes(panel()).filter(n=>n.type==='button'&&n.children.includes('openBound'));
   assert.equal(buttons.length,2);
   buttons[0].props.onClick();archivedSessionIds.push('same');buttons[0].props.onClick();buttons[1].props.onClick();
@@ -166,7 +178,7 @@ test('task status filter does not count unconfirmed delivery as receipt',async t
   const {child,responses}=await harness(t);
   const chat=child('RoomChat');
   responses.teamState={revision:1,roles:[],tasks:[true,false].map((acknowledged,i)=>({id:String(i),title:`Task ${i}`,requires:[],status:'dispatched',dispatch:{acknowledged,recipient:'session:a'},dueAt:null}))};
-  tabsOf(chat()).props.onChange('groupTasks');
+  tabsOf(chat()).props.onChange('agenda');
   const tasks=child('TeamCalendar',chat);tasks();await new Promise(resolve=>setImmediate(resolve));
   const select=nodes(tasks()).find(n=>n.type==='select');
   for(const [value,title] of [['dispatched','Task 0'],['unconfirmed','Task 1']]){
@@ -202,11 +214,10 @@ test('manager panel is read-only on open, uses explicit workspace and limits sum
   responses.teamProgress={turns:2};
   responses.supervisorState=null;
   responses.createSupervisor={runtime:'super',revision:4};
-  tabsOf(render()).props.onChange('projectManage');
-  const calendar=child('TeamCalendar',render);
-  calendar();await new Promise(resolve=>setImmediate(resolve));
+  const pane=child('MemberPane',render);pane();await new Promise(resolve=>setImmediate(resolve));
+  const admin=child('TeamAdmin',pane);admin();await new Promise(resolve=>setImmediate(resolve));
   const btn=(view,key)=>nodes(view()).find(n=>n.type==='button'&&n.children.includes(key));
-  const panel=child('TeamManagement',calendar);
+  const panel=child('TeamManagement',admin);
   panel();await new Promise(resolve=>setImmediate(resolve));
   assert.ok(!requests.some(r=>['createSupervisor','createTeamRuntime','injectTeamSnapshot','setTeamCoordination','shareSummaries'].includes(r.endpoint)));
   assert.equal(btn(panel,'superNew').props.disabled,false);

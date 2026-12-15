@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.53 · 2026-12-15
+
+The room sidebar is now three tabs: 成员 / 日历 / 设置. Team administration (roles, TeamAgent, SuperAgent, coordination) moved into a collapsed 团队管理 section inside the members tab; the task list and its status filter now live inside the calendar tab, so the separate 任务 and 团队管理 tabs are gone. Month view and routines are still to come.
+
 ## 0.1.0-rc.52 · 2026-12-15
 
 Chat's webhook target provider now answers `callerTargets(sessionId)`: a room's TeamAgent (its `runtime`) is offered itself as a webhook target; no other session gets one. `TeamState.managedRooms()` backs this. The target can therefore never be another room or an arbitrary session.
