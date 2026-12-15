@@ -920,3 +920,23 @@ test('the settings dialog switches sections in place through its sidebar', async
   assert.equal(current.length, 1);
   assert.equal(current[0].children[0], 'networkTitle');
 });
+
+test('room settings list and create this room webhooks', async t => {
+  const { child, requests, responses } = await harness(t);
+  responses.list = { bindings: [
+    { id: 'h1', name: 'CI', source: 'github', mode: 'wake', target: { kind: 'room-member', roomId: 'one', sessionId: 'same' } },
+    { id: 'h2', name: 'Other', source: 'linear', mode: 'silent', target: { kind: 'room-member', roomId: 'other', sessionId: 'x' } }
+  ], exposure: { publicUrl: 'https://hook.example/' } };
+  responses.targets = { groups: [{ kind: 'room-member', items: [{ id: 'one:same', label: 'One / Alice', target: { kind: 'room-member', roomId: 'one', sessionId: 'same' } }] }] };
+  responses.create = { binding: { id: 'h3', name: 'New', source: 'github', mode: 'wake' }, secret: 's3cret' };
+  const config = roomSettings(child); config(); await settle();
+  const hooks = child('RoomWebhooks', config); hooks(); await settle();
+  assert.ok(nodes(hooks()).some(n => n.children.includes('CI')));
+  assert.ok(!nodes(hooks()).some(n => n.children.includes('Other')));
+  await nodes(hooks()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  await settle();
+  const call = requests.find(r => r.path === '/api/dsh-webhooks' && r.endpoint === 'create');
+  assert.deepEqual(call.args, { source: 'github', target: { kind: 'room-member', roomId: 'one', sessionId: 'same' }, mode: 'wake', filter: ['*'] });
+  assert.ok(nodes(hooks()).some(n => n.children.includes('https://hook.example/hooks/h3')));
+  assert.ok(nodes(hooks()).some(n => n.children.includes('s3cret')));
+});

@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.64 · 2026-12-15
+
+Room settings (此群) gains a Webhook block: it lists the webhooks whose target is a member of this room (via the dsh-webhooks owner route) and lets the owner create one (name, source github/linear/generic, target member, wake/silent) or remove it. The URL and secret are shown once right after creation. Targets use the room-member provider so a re-hosted TeamAgent still wakes; the block hides itself when dsh-webhooks is absent.
+
 ## 0.1.0-rc.63 · 2026-12-15
 
 One ChatRooms settings dialog (824×800 fixed, 212px section sidebar) replaces the separate profile, pairing, sharing, network and team settings dialogs: More menu items and the room gear open the same dialog with their section preselected (个人资料 / 共享与权限 / 配对 / 网络 / 团队 / 此群). Sections switch in place without resizing; the dialog keeps the active session/draft. Client-only change, no host change.
