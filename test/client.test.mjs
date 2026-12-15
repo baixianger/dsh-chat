@@ -187,14 +187,13 @@ test('the calendar switches between week and month grids', async t => {
 test('manager navigation rechecks the local registry at click time and never recreates archived sessions',async t=>{
   const {child,requests,opened,responses,archivedSessionIds}=await harness(t);
   responses.teamState={roomId:'one',revision:7,name:'Manager',summary:'',decisions:'',roles:[],tasks:[],runtime:'same'};
-  responses.supervisorState={runtime:'missing',revision:1};
   const chat=child('RoomChat');
   const pane=child('MemberPane',chat);pane();await new Promise(resolve=>setImmediate(resolve));
   const admin=child('TeamAdmin',pane);admin();await new Promise(resolve=>setImmediate(resolve));
   const panel=child('TeamManagement',admin);panel();await new Promise(resolve=>setImmediate(resolve));
   const buttons=nodes(panel()).filter(n=>n.type==='button'&&n.children.includes('openBound'));
-  assert.equal(buttons.length,2);
-  buttons[0].props.onClick();archivedSessionIds.push('same');buttons[0].props.onClick();buttons[1].props.onClick();
+  assert.equal(buttons.length,1);
+  buttons[0].props.onClick();archivedSessionIds.push('same');buttons[0].props.onClick();
   assert.deepEqual(opened,['same']);
   assert.ok(!requests.some(r=>r.endpoint.startsWith('create')));
 });
@@ -231,36 +230,33 @@ test('calendar stays inside the owned room, reads on demand and writes only the 
   assert.ok(!tabsOf(render()).props.items.some(tab=>tab.value==='agenda'));
 });
 
-test('manager panel is read-only on open, uses explicit workspace and limits summary sharing to one revision',async t=>{
+test('manager panel is read-only on open and never creates a TeamAgent without an explicit click',async t=>{
   const {child,requests,responses}=await harness(t);
   const render=child('RoomChat');
   responses.teamState={roomId:'one',revision:7,name:'Echo',summary:'Project',decisions:'local',roles:[],tasks:[],runtime:'a'};
   responses.teamCoordination={status:'off'};
   responses.teamProgress={turns:2};
-  responses.supervisorState=null;
-  responses.createSupervisor={runtime:'super',revision:4};
   const pane=child('MemberPane',render);pane();await new Promise(resolve=>setImmediate(resolve));
   const admin=child('TeamAdmin',pane);admin();await new Promise(resolve=>setImmediate(resolve));
   const btn=(view,key)=>nodes(view()).find(n=>n.type==='button'&&n.children.includes(key));
   const panel=child('TeamManagement',admin);
   panel();await new Promise(resolve=>setImmediate(resolve));
-  assert.ok(!requests.some(r=>['createSupervisor','createTeamRuntime','injectTeamSnapshot','setTeamCoordination','shareSummaries'].includes(r.endpoint)));
-  assert.equal(btn(panel,'superNew').props.disabled,false);
-  await btn(panel,'superNew').props.onClick();
-  assert.deepEqual(requests.at(-1).args,{expectedRevision:0});
-  await btn(panel,'superShare').props.onClick();
-  assert.deepEqual(requests.find(r=>r.endpoint==='shareSummaries').args,{expectedRevision:4,projects:[{roomId:'one',revision:7}]});
+  assert.ok(!requests.some(r=>['createTeamRuntime','injectTeamSnapshot','setTeamCoordination'].includes(r.endpoint)));
+  assert.equal(btn(panel,'superNew'),undefined);
+  assert.equal(btn(panel,'superShare'),undefined);
+  assert.ok(!requests.some(r=>r.endpoint.includes('supervisor')||r.endpoint==='shareSummaries'));
   const approval=nodes(panel()).find(n=>n.props?.name==='approval');
   assert.equal(approval.props.required,true); assert.ok(!approval.props.defaultChecked);
   btn(panel,'projectAdd').props.onClick();
-  assert.equal(btn(panel,'superShare').props.disabled,true);
   assert.equal(btn(panel,'managerInject').props.disabled,true);
   assert.equal(btn(panel,'managerStart').props.disabled,true);
   btn(panel,'projectUndo').props.onClick();
   await btn(panel,'managerInject').props.onClick();
   assert.deepEqual(requests.at(-1).args,{roomId:'one',expectedRevision:7});
   assert.ok(!requests.some(r=>r.endpoint==='setTeamCoordination'));
+  assert.equal((await apiHas(requests,'teamProgress')),true);
 });
+function apiHas(requests, endpoint) { return requests.some(r => r.endpoint === endpoint); }
 
 test("badge selection is a set of member references, independent of all draft text", async t => {
   const { child, requests, members } = await harness(t);
@@ -723,13 +719,11 @@ test('group avatar is stable across renames and profile edits only send local fi
   nodes(render()).find(n=>n.type.name==='ProfileButton').props.onClick({currentTarget:{focus(){}}});
   const edit=child('LocalProfile');edit();await settle();
   findByAriaLabel(edit(),'profileAvatar 12').props.onClick();
-  findByAriaLabel(edit(),'avatarShuffle · SuperAgent').props.onClick();
-  const selected=nodes(edit()).find(n=>n.props['aria-label']?.startsWith('SuperAgent ')&&n.props['aria-pressed']);
-  const superAvatar=Number(selected.props['aria-label'].split(' ')[1])-1;
-  assert.notEqual(superAvatar,1);
+  assert.equal(findByAriaLabel(edit(),'avatarShuffle · SuperAgent'),undefined);
+  assert.ok(!nodes(edit()).some(n=>n.props['aria-label']?.startsWith('SuperAgent ')));
   nodes(edit()).find(n=>n.type==='input').props.onChange(field(' Nora W '));
   await edit().props.onSubmit({preventDefault(){}});
-  assert.deepEqual(requests.find(r=>r.endpoint==='setHumanProfile').args,{avatar:11,superAvatar,name:'Nora W',deviceName:'Studio'});
+  assert.deepEqual(requests.find(r=>r.endpoint==='setHumanProfile').args,{avatar:11,name:'Nora W',deviceName:'Studio'});
   assert.equal(requests.filter(r=>r.endpoint==='avatarCatalog').length,1);
 });
 

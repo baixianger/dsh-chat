@@ -27,7 +27,7 @@ const presets = Object.fromEntries(
   presetEntries(patch).map((item) => [item.config.id ?? item.entry, item.config])
 );
 
-for (const id of ["team-agent", "super-agent"]) {
+for (const id of ["team-agent"]) {
   test(`preset ${id} advertises a name and a description`, () => {
     const preset = presets[id];
     assert.ok(preset !== undefined, `missing preset ${id}`);
@@ -39,3 +39,8 @@ for (const id of ["team-agent", "super-agent"]) {
     assert.ok(preset.description.length <= 120, `preset ${id} description is too long`);
   });
 }
+
+test("the retired super-agent preset is gone", () => {
+  assert.equal(presets["super-agent"], undefined);
+  assert.equal(patch.includes("super-agent"), false);
+});

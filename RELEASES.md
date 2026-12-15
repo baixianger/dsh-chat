@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.57 · 2026-12-15
+
+Remove SuperAgent. Only the per-room TeamAgent remains as a manager: the `super-agent` preset, the `supervisorState` / `createSupervisor` / `shareSummaries` RPCs, the SuperAgent block in 团队管理, its avatar setting and the `superAgent` directory row in Team settings are gone. `teamSettings` now returns only `root` and `teamAgents`; room portraits no longer carry `superRuntime`; the human profile no longer stores `superAvatar`. Existing SuperAgent sessions and their directories are left untouched and stay private/unshareable; the old `supervisors` table is ignored and dropped on the next team-state write.
+
 ## 0.1.0-rc.56 · 2026-12-15
 
 Members are logical: a role keeps its project and preset, and its session is disposable. When a member's session is archived it leaves the room but the member stays, and the next trigger starts a new session in the same project with the same preset: an @mention of the member (`team:role:<id>` / `team:manager`, local authors only), a task dispatched to its role, a webhook bound to the room's TeamAgent, or a confirmed routine that is about to fire. The owner can also rebuild a member now (`rehostTeamMember`).

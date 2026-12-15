@@ -44,12 +44,11 @@ test('owner profile survives without Weave; room self and sent snapshots use a s
 test('avatar preferences persist by identity, not display name or runtime, without changing human snapshots',async t=>{
   const path=join(await dir(),'avatars.json');
   const chat=new DshChatService({}, {path});t.after(()=>chat.close());
-  await chat.setHumanProfile({...profile,superAvatar:7});
-  await assert.rejects(chat.setHumanProfile({...profile,superAvatar:16}));
+  await chat.setHumanProfile({...profile});
   const {id:roomId}=await chat.createRoom({name:'Portraits',members:[{kind:'session',sessionId:'old'}]});
   await chat.send({roomId,author:human(roomId),text:'hello'});
   const team={managerId:'m',name:'Coordinator',runtime:'ta',bindings:[{roleId:'r',sessionId:'old'}]};
-  const teams={view:async()=>team,supervisorState:async()=>({runtime:'sa'})};
+  const teams={view:async()=>team};
   const set=(target,avatar)=>chat.portraits({roomId},{target,avatar},teams);
   for(const [target,avatar] of [['manager',16],['session:old',48],['session:missing',0],['session:old',-1],['session:old',1.5]])await assert.rejects(set(target,avatar));
   await set('manager',0);await set('session:old',47);
@@ -58,10 +57,10 @@ test('avatar preferences persist by identity, not display name or runtime, witho
   team.runtime='replacement';team.bindings[0].sessionId='new';
   await chat.close();
   const again=new DshChatService({}, {path});t.after(()=>again.close());
-  assert.equal((await again.humanProfile()).superAvatar,7);
+  assert.deepEqual({...await again.humanProfile(),deviceId:undefined},{deviceId:undefined,...profile});
   assert.deepEqual((await again.messages(roomId))[0].human,profile);
   assert.deepEqual((await again.portraits({roomId},null,teams)).avatars,{manager:0,'session:new':47});
-  assert.doesNotMatch(JSON.stringify(await again.listRooms()),/superAvatar|portraits/);
+  assert.doesNotMatch(JSON.stringify(await again.listRooms()),/portraits/);
 });
 
 test('owner controls use Connection Fetch only', async t => {

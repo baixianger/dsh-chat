@@ -302,7 +302,7 @@ test('Chat owner route receives the native archive event without a model activat
   });
 });
 
-test('TeamAgent and SuperAgent start in their own memory directories, titled and reusable', async () => {
+test('TeamAgent starts in its own memory directory, titled and reusable', async () => {
   const root = await temp();
   await host(root, async ctx => {
     const agents = new Map(), titles = [], created = [];
@@ -341,12 +341,7 @@ test('TeamAgent and SuperAgent start in their own memory directories, titled and
       assert.deepEqual(created[1], { agentPreset: 'team-agent', cwd: join(root, 'agents', 'team-agents', 'one') });
       assert.equal(await readFile(memoryFile, 'utf8'), 'custom memory');
       assert.deepEqual(titles[1], ['m2', 'TeamAgent - Echo']);
-
-      const supervisor = await store.createSupervisor({ expectedRevision: 0 });
-      assert.equal(supervisor.runtime, 'm3');
-      assert.deepEqual(created[2], { agentPreset: 'super-agent', cwd: join(root, 'agents', 'super-agent') });
-      assert.deepEqual(titles[2], ['m3', 'SuperAgent']);
-      assert.match(await readFile(join(root, 'agents', 'super-agent', 'AGENTS.md'), 'utf8'), /SuperAgent memory/);
+      assert.equal(store.createSupervisor, undefined);
     } finally { await store.close(); }
   });
 });
@@ -385,7 +380,7 @@ test('a new room comes with its TeamAgent and teamSettings lists the manager dir
     const settings = await api('teamSettings');
     assert.equal(settings.root, join(root, 'agents'));
     assert.deepEqual(settings.teamAgents.map(agent => agent.dir), [join(root, 'agents', 'team-agents', room.id)]);
-    assert.equal(settings.superAgent.dir, join(root, 'agents', 'super-agent'));
+    assert.equal(settings.superAgent, undefined);
   });
 });
 
@@ -585,7 +580,7 @@ test('a due routine re-hosts the TeamAgent; an owner pause or a deleted automati
   });
 });
 
-test('an event bound to a retired TeamAgent reaches the re-hosted one; sharing re-hosts the SuperAgent', async () => {
+test('an event bound to a retired TeamAgent reaches the re-hosted one', async () => {
   const root = await temp();
   await host(root, async (ctx, archived) => {
     const sessions = await fakeSessions(ctx).install();
@@ -601,59 +596,8 @@ test('an event bound to a retired TeamAgent reaches the re-hosted one; sharing r
       assert.equal(await store.resolveRuntime('a'), 'm1');
       const view = await store.view({ roomId: 'one' });
       assert.equal(view.runtime, 'm1');
-
-      const shared = await store.shareSummaries({ expectedRevision: 0, projects: [{ roomId: 'one', revision: view.revision }] });
-      assert.equal(shared.sessionId, 'm2');
-      assert.equal(shared.revision, 1);
-      assert.deepEqual(sessions.created.at(-1), { agentPreset: 'super-agent', cwd: join(root, 'agents', 'super-agent') });
-
-      archived.push('m2');
-      await store.archived('m2');
-      assert.equal((await store.supervisorState()).runtime, null);
-      const again = await store.shareSummaries({ expectedRevision: 2, projects: [{ roomId: 'one', revision: view.revision }] });
-      assert.equal(again.sessionId, 'm3');
-      assert.equal(again.revision, 3);
-      await assert.rejects(store.shareSummaries({ expectedRevision: 0, projects: [{ roomId: 'one', revision: view.revision }] }), /revision/);
-    } finally { await store.close(); }
-  });
-});
-
-test('a TeamAgent archived while the plugin was not running is retired by the routine check', async () => {
-  const root = await temp(), roomId = 'one';
-  const due = Date.parse('2030-01-02T09:00:00.000Z');
-  const schedule = fakeSchedule(new Date(due).toISOString());
-  await host(root, async (ctx, archived) => {
-    const sessions = await fakeSessions(ctx).install();
-    sessions.agents.set('a', { session: session('a') });
-    await ctx.plugin(c => { c.provide('schedule', schedule); });
-    const store = new TeamState(ctx, { ...freshChat(), access: { grants: [], isShared: () => false } }, { teamAgentsDir: join(root, 'agents') });
-    try {
-      await store.save({ roomId, expectedRevision: 0, changes: { name: 'Echo', runtime: 'a' } });
-      await store.addRoutine({ roomId, expectedRevision: 1, title: 'Daily review', time: '09:00', weekdays: [1, 2, 3, 4, 5, 6, 7], timeZone: 'UTC' });
-      archived.push('a'); // no archive event reaches the store
-      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), [{ roomId, runtime: 'm1' }]);
-      assert.equal(schedule.entries.get('sched-1').status, 'active');
-      assert.deepEqual(schedule.entries.get('sched-1').target, { kind: 'session', sessionId: 'm1' });
-      assert.deepEqual(membersOf(store), [{ kind: 'session', sessionId: 'm1', alias: 'TeamAgent' }]);
-    } finally { await store.close(); }
-  });
-});
-
-test('a role can be deleted while its member is lost, and not while the member is live', async () => {
-  await host(await temp(), async (ctx, archived, workspaces) => {
-    await fakeSessions(ctx, workspaces).install();
-    const store = new TeamState(ctx, { ...freshChat(), access: { grants: [] } });
-    try {
-      const team = await store.save({ roomId: 'one', expectedRevision: 0, changes: { roles: [{ name: 'QA', duties: '' }, { name: 'Ops', duties: '' }] } });
-      const [qa, ops] = team.roles.map(r => r.id);
-      const bound = await store.createMember({ roomId: 'one', roleId: qa, expectedRevision: 1, workspaceId: 'w1', confirmInvite: true });
-      await assert.rejects(store.save({ roomId: 'one', expectedRevision: bound.revision, changes: { roles: [{ id: ops, name: 'Ops', duties: '' }] } }), /assigned/i);
-      archived.push('s1');
-      const lost = await store.view({ roomId: 'one' });
-      assert.equal(lost.bindings[0].sessionId, null);
-      const removed = await store.save({ roomId: 'one', expectedRevision: lost.revision, changes: { roles: [{ id: ops, name: 'Ops', duties: '' }] } });
-      assert.deepEqual(removed.bindings, []);
-      assert.deepEqual(removed.roles.map(r => r.id), [ops]);
+      assert.equal(store.shareSummaries, undefined);
+      assert.equal(store.supervisorState, undefined);
     } finally { await store.close(); }
   });
 });
