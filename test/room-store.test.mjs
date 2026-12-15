@@ -363,3 +363,31 @@ test("deleting a local room removes it from the list and from disk", async () =>
   assert.deepEqual(await reopened.listRooms(), []);
   await reopened.close();
 });
+
+test("a mention of a logical member re-hosts it for local authors only", async () => {
+  const calls = [], asked = [];
+  const ctx = { dshBridge: { deliverExternal(...args) { calls.push(args); } } };
+  const service = new DshChatService(ctx, { path: join(await mkdtemp(join(tmpdir(), "dsh-chat-team-")), "rooms.json") });
+  service.attachTeams({
+    async resolveMention({ roomId, reference }) {
+      asked.push([roomId, reference]);
+      if (reference === "team:manager") return "session:manager-2";
+      if (reference === "team:role:r1") return "session:qa-2";
+      return null;
+    }
+  });
+  const room = await service.createRoom({ name: "Release", members: [{ kind: "session", sessionId: "alice" }] });
+  // The re-hosted session has to be a member before the mention can resolve.
+  await service.addMember(room.id, { kind: "session", sessionId: "manager-2", alias: "TeamAgent" });
+  await service.addMember(room.id, { kind: "session", sessionId: "qa-2", alias: "QA" });
+  const message = await service.send({ roomId: room.id, author: "dsh-chat-room-release", text: "@TeamAgent @QA", mentions: ["@team:manager", "team:role:r1"] });
+  assert.deepEqual(asked, [[room.id, "team:manager"], [room.id, "team:role:r1"]]);
+  assert.deepEqual(message.mentions, ["session:manager-2", "session:qa-2"]);
+  assert.deepEqual(calls.map(call => call[1]).sort(), ["manager-2", "qa-2"]);
+
+  await assert.rejects(service.send({ roomId: room.id, author: "alice", text: "hi", mentions: ["team:role:gone"] }), /not part of this room's team/);
+  // A peer posting through the host cannot make this device create sessions.
+  const before = asked.length;
+  await assert.rejects(service.send({ roomId: room.id, author: "alice", text: "hi", mentions: ["team:manager"] }, { postingPeer: "peer" }), /does not match a room member/);
+  assert.equal(asked.length, before);
+});

@@ -14,20 +14,90 @@ const session = (id, ext={}) => ({id,header:{id,agentPreset:'team-agent',isSeede
 async function host(root, fn) {
   const ctx = new Context();
   const archivedSessionIds = [];
+  const workspaces = new Map([['w1',{id:'w1',archived:false,sessionIds:[]}]]);
   const sessions = [session('a'), session('b'), session('c'), session('wrong',{agentPreset:'standard'}), session('fork',{isSeeded:true})];
   try {
     await ctx.plugin(Storage);
     await ctx.plugin(json,{root});
     await ctx.plugin(domain,{backend:'json'});
     await ctx.plugin(c => {
-      c.provide('workspaceRegistry',{archivedSessionIds});
+      c.provide('workspaceRegistry',{archivedSessionIds,workspaces,list:()=>[...workspaces.values()],get:id=>workspaces.get(id)});
       c.provide('sessionPersistence',{list:async()=>sessions});
     });
-    await fn(ctx,archivedSessionIds);
+    await fn(ctx,archivedSessionIds,workspaces);
   } finally { await ctx.fiber.dispose(); }
 }
 const temp = () => mkdtemp(join(tmpdir(),'team-state-'));
-const chat = {teams:{has:()=>false},state:{rooms:[{id:'one'},{id:'two'},{id:'linked',hostId:'remote'}]}};
+// A local room store double: the roster lives in `state.rooms[].members`.
+const chat = {
+  teams:{has:()=>false},
+  state:{rooms:[{id:'one',members:[]},{id:'two',members:[]},{id:'linked',hostId:'remote',members:[]}]},
+  async addMember(roomId,member) {
+    const room=this.state.rooms.find(r=>r.id===roomId);
+    if(!room) throw new Error('Room not found');
+    room.members??=[]; room.members.push({...member}); return member;
+  },
+  async removeMember(roomId,member) {
+    const room=this.state.rooms.find(r=>r.id===roomId);
+    const index=room?.members?.findIndex(m=>m.kind===member.kind&&m.sessionId===member.sessionId)??-1;
+    return index<0?null:room.members.splice(index,1)[0];
+  }
+};
+const freshChat = () => ({ ...chat, state: { rooms: [{ id: 'one', members: [] }, { id: 'two', members: [] }] } });
+const membersOf = (store, roomId='one') => store.chat.state.rooms.find(r=>r.id===roomId).members;
+// Native automation double with the catalog fields the reconciler reads.
+function fakeSchedule(scheduledAt = '2030-01-02T09:00:00.000Z') {
+  let seq = 0;
+  const entries = new Map();
+  return {
+    entries,
+    async create(request) {
+      const entry = { ...request, id:'sched-'+(++seq), updatedAt:'v1', status:'active', scheduledAt };
+      entries.set(entry.id, entry); return entry;
+    },
+    async view({ id }) { return entries.get(id) ?? { code:'schedule_not_found' }; },
+    async list({ offset = 0, limit = 100 } = {}) {
+      const items = [...entries.values()];
+      return { items:items.slice(offset, offset + limit), total:items.length };
+    },
+    async edit(request) {
+      const entry = entries.get(request.id);
+      if (!entry) return { code:'schedule_not_found' };
+      if (request.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== entry.updatedAt) return { code:'schedule_conflict' };
+      if (request.action === 'delete') { entries.delete(request.id); return { deleted:true, id:request.id }; }
+      const next = { ...entry, ...request.patch, updatedAt:'v'+(++seq) };
+      if ('active' in (request.patch ?? {})) next.status = request.patch.active ? 'active' : 'paused';
+      entries.set(request.id, next);
+      return next;
+    }
+  };
+}
+// Session creation double for manager and member presets.
+function fakeSessions(ctx, workspaces) {
+  const agents = new Map(), created = [];
+  const service = {
+    agents, created,
+    async install() {
+      await ctx.plugin(c => {
+        c.provide('sessionController', { create: async request => {
+          created.push(request);
+          const id = (request.agentPreset === 'standard' ? 's' : 'm') + created.length;
+          const agent = { session:{ id, header:{ id, agentPreset:request.agentPreset, isSeeded:false } }, inject() {} };
+          agents.set(id, agent);
+          if (request.workspaceId) workspaces?.get(request.workspaceId)?.sessionIds.push(id);
+          return { sessionId:id };
+        } });
+        c.provide('agents', { get:id => agents.get(id) });
+        c.provide('agentPresets', { presetForSession:s => s.header.agentPreset });
+        c.provide('sessions', { flush:async()=>{} });
+        c.provide('sessionTitle', { rename:()=>({}) });
+      });
+      ctx.get('sessionPersistence').list = async () => [...agents.values()].map(agent => agent.session);
+      return service;
+    }
+  };
+  return service;
+}
 
 test('dispatch gates on confirmation, membership and archive; a late receipt cannot undo cancellation',async()=>{
   await host(await temp(),async (ctx,archived)=>{
@@ -216,7 +286,7 @@ test('Chat owner route receives the native archive event without a model activat
     };
     const {id:roomId} = await api('createRoom',{request:{name:'Release'}});
     const record = await api('saveTeamState',{roomId,expectedRevision:0,changes:{runtime:'a',roles:[{name:'Review',duties:'private'}]}});
-    assert.deepEqual(await api('teamRoles',{roomId}),[{id:record.roles[0].id,name:'Review',sessionId:null}]);
+    assert.deepEqual(await api('teamRoles',{roomId}),[{id:record.roles[0].id,name:'Review',sessionId:null,workspaceId:null}]);
     const roster=await api('teamRoles',{roomId,includeManager:true});
     assert.deepEqual(roster.manager,{name:record.name,runtime:'a'});
     assert.doesNotMatch(JSON.stringify(roster),/private/);
@@ -249,12 +319,13 @@ test('TeamAgent and SuperAgent start in their own memory directories, titled and
       c.provide('sessionTitle', { rename: (session, title) => { titles.push([session.id, title]); return {}; } });
     });
     ctx.get('sessionPersistence').list = async () => [...agents.values()].map(agent => agent.session);
-    const chat = { ready: Promise.resolve(), teams: { has: () => false }, state: { rooms: [{ id: 'one', name: 'Echo' }] }, access: { grants: [] } };
-    const store = new TeamState(ctx, chat, { teamAgentsDir: join(root, 'agents') });
+    const rooms = { ...chat, ready: Promise.resolve(), state: { rooms: [{ id: 'one', name: 'Echo', members: [] }] }, access: { grants: [] } };
+    const store = new TeamState(ctx, rooms, { teamAgentsDir: join(root, 'agents') });
     try {
       await store.save({ roomId: 'one', expectedRevision: 0, changes: { name: 'Echo' } });
       const team = await store.createRuntime({ roomId: 'one', expectedRevision: 1 });
       assert.equal(team.runtime, 'm1');
+      assert.deepEqual(membersOf(store), [{ kind: 'session', sessionId: 'm1', alias: 'TeamAgent' }]);
       assert.deepEqual(created[0], { agentPreset: 'team-agent', cwd: join(root, 'agents', 'team-agents', 'one') });
       assert.deepEqual(titles, [['m1', 'TeamAgent - Echo']]);
       const memoryFile = join(root, 'agents', 'team-agents', 'one', 'AGENTS.md');
@@ -263,8 +334,10 @@ test('TeamAgent and SuperAgent start in their own memory directories, titled and
       // A re-created session reuses the same directory and never overwrites memory.
       await writeFile(memoryFile, 'custom memory');
       await store.save({ roomId: 'one', expectedRevision: 2, changes: { runtime: null } });
+      assert.deepEqual(membersOf(store), [], 'detaching the session frees its seat in the room');
       const again = await store.createRuntime({ roomId: 'one', expectedRevision: 3 });
       assert.equal(again.runtime, 'm2');
+      assert.deepEqual(membersOf(store), [{ kind: 'session', sessionId: 'm2', alias: 'TeamAgent' }]);
       assert.deepEqual(created[1], { agentPreset: 'team-agent', cwd: join(root, 'agents', 'team-agents', 'one') });
       assert.equal(await readFile(memoryFile, 'utf8'), 'custom memory');
       assert.deepEqual(titles[1], ['m2', 'TeamAgent - Echo']);
@@ -389,6 +462,198 @@ test('routines arm native schedules and agent proposals wait for owner confirmat
       const deleted = await store.deleteRoutine({ roomId, expectedRevision: retired.revision, routineId: retired.routines[0].id });
       assert.equal(deleted.routines.length, 1);
       assert.equal(schedules.size, 1);
+    } finally { await store.close(); }
+  });
+});
+
+test('a lost member session is rebuilt in its own project on the next dispatch or mention', async () => {
+  const root = await temp();
+  await host(root, async (ctx, archived, workspaces) => {
+    const sessions = await fakeSessions(ctx, workspaces).install();
+    const sent = [];
+    await ctx.plugin(c => { c.provide('dshBridge', { deliverExternal: async (_from, sid) => { sent.push(sid); } }); });
+    const store = new TeamState(ctx, { ...freshChat(), access: { grants: [] } }, { teamAgentsDir: join(root, 'agents') });
+    try {
+      const team = await store.save({ roomId: 'one', expectedRevision: 0, changes: { roles: [{ name: 'QA', duties: 'Review' }] } });
+      const roleId = team.roles[0].id;
+      const bound = await store.createMember({ roomId: 'one', roleId, expectedRevision: 1, workspaceId: 'w1', confirmInvite: true });
+      assert.deepEqual(bound.bindings, [{ roleId, sessionId: 's1', workspaceId: 'w1', preset: 'standard' }]);
+      assert.deepEqual(membersOf(store), [{ kind: 'session', sessionId: 's1', alias: 'QA' }]);
+
+      // The session is archived: the role keeps its project and preset, and leaves the room.
+      archived.push('s1');
+      await store.archived('s1');
+      const lost = await store.view({ roomId: 'one' });
+      assert.deepEqual(lost.bindings, [{ roleId, sessionId: null, workspaceId: 'w1', preset: 'standard' }]);
+      assert.deepEqual(membersOf(store), []);
+
+      // The next dispatch to the role re-hosts it in the same project, then delivers.
+      const planned = await store.updateTask({ roomId: 'one', expectedRevision: lost.revision, action: { type: 'add', fields: { title: 'Review', roleId } } });
+      const dispatched = await store.dispatchTask({ roomId: 'one', expectedRevision: planned.revision, taskId: planned.tasks[0].id, recipient: `team:role:${roleId}`, confirmExecution: true });
+      assert.deepEqual(sessions.created.at(-1), { agentPreset: 'standard', workspaceId: 'w1' });
+      assert.equal(dispatched.bindings[0].sessionId, 's2');
+      assert.equal(dispatched.tasks[0].dispatch.recipient, 'session:s2');
+      assert.equal(dispatched.tasks[0].dispatch.acknowledged, true);
+      assert.deepEqual(sent, ['s2']);
+      assert.deepEqual(membersOf(store), [{ kind: 'session', sessionId: 's2', alias: 'QA' }]);
+
+      // A mention of a lost role, and of the room's TeamAgent, re-hosts as well.
+      archived.push('s2');
+      assert.equal(await store.resolveMention({ roomId: 'one', reference: `team:role:${roleId}` }), 'session:s3');
+      assert.equal(await store.resolveMention({ roomId: 'one', reference: 'team:manager' }), 'session:m4');
+      assert.deepEqual(sessions.created.at(-1), { agentPreset: 'team-agent', cwd: join(root, 'agents', 'team-agents', 'one') });
+      assert.deepEqual(membersOf(store).map(m => m.sessionId).sort(), ['m4', 's3']);
+      assert.equal(await store.resolveMention({ roomId: 'one', reference: 'team:role:00000000-0000-4000-8000-000000000000' }), null);
+
+      // The owner can rebuild now; removing a live member from the room vacates its role.
+      archived.push('s3');
+      const current = await store.view({ roomId: 'one' });
+      const rebuilt = await store.rehostMember({ roomId: 'one', roleId, expectedRevision: current.revision });
+      assert.equal(rebuilt.bindings[0].sessionId, 's5');
+      await store.chat.removeMember('one', { kind: 'session', sessionId: 's5' });
+      await store.memberRemoved('one', 's5');
+      assert.deepEqual((await store.view({ roomId: 'one' })).bindings, []);
+      assert.deepEqual(membersOf(store).map(m => m.sessionId), ['m4']);
+    } finally { await store.close(); }
+  });
+});
+
+test('a due routine re-hosts the TeamAgent; an owner pause or a deleted automation is left alone', async () => {
+  const root = await temp(), roomId = 'one';
+  const due = Date.parse('2030-01-02T09:00:00.000Z');
+  const schedule = fakeSchedule(new Date(due).toISOString());
+  await host(root, async (ctx, archived) => {
+    const sessions = await fakeSessions(ctx).install();
+    sessions.agents.set('a', { session: session('a') });
+    await ctx.plugin(c => { c.provide('schedule', schedule); });
+    const store = new TeamState(ctx, { ...freshChat(), access: { grants: [], isShared: () => false } }, { teamAgentsDir: join(root, 'agents') });
+    const id = 'sched-1';
+    try {
+      await store.save({ roomId, expectedRevision: 0, changes: { name: 'Echo', runtime: 'a' } });
+      await store.addRoutine({ roomId, expectedRevision: 1, title: 'Daily review', time: '09:00', weekdays: [1, 2, 3, 4, 5, 6, 7], timeZone: 'UTC' });
+      assert.equal(schedule.entries.get(id).status, 'active');
+
+      archived.push('a');
+      await store.archived('a');
+      const retired = await store.view({ roomId });
+      assert.equal(retired.runtime, null);
+      assert.equal(schedule.entries.get(id).status, 'paused');
+      assert.equal(retired.routines[0].hold, schedule.entries.get(id).updatedAt);
+      assert.deepEqual(membersOf(store), []);
+
+      // Not due yet: nothing is started.
+      assert.deepEqual(await store.reconcile({ now: due - 10 * 60_000 }), []);
+      assert.equal(sessions.created.length, 0);
+
+      // Due soon: a new TeamAgent starts in the same directory and the automation resumes.
+      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), [{ roomId, runtime: 'm1' }]);
+      assert.deepEqual(sessions.created, [{ agentPreset: 'team-agent', cwd: join(root, 'agents', 'team-agents', roomId) }]);
+      assert.equal(schedule.entries.get(id).status, 'active');
+      assert.deepEqual(schedule.entries.get(id).target, { kind: 'session', sessionId: 'm1' });
+      const revived = await store.view({ roomId });
+      assert.equal(revived.runtime, 'm1');
+      assert.equal(revived.routines[0].hold, null);
+      assert.deepEqual(membersOf(store), [{ kind: 'session', sessionId: 'm1', alias: 'TeamAgent' }]);
+
+      // A pause the owner made in DSH while the TeamAgent is gone is not resumed.
+      archived.push('m1');
+      await store.archived('m1');
+      schedule.entries.get(id).updatedAt = 'owner';
+      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), []);
+      assert.equal(sessions.created.length, 1);
+
+      // An automation the owner made active again is re-pointed at the new session.
+      schedule.entries.get(id).status = 'active';
+      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), [{ roomId, runtime: 'm2' }]);
+      assert.deepEqual(schedule.entries.get(id).target, { kind: 'session', sessionId: 'm2' });
+
+      // A deleted automation is never re-created by the background check.
+      archived.push('m2');
+      await store.archived('m2');
+      schedule.entries.delete(id);
+      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), []);
+      assert.equal(sessions.created.length, 2);
+
+      // Deleting the room removes the automations that would keep waking the old session.
+      const again = await store.addRoutine({ roomId, expectedRevision: (await store.view({ roomId })).revision, title: 'Standup', time: '10:00', weekdays: [1, 2, 3, 4, 5], timeZone: 'UTC' });
+      assert.equal(again.runtime, 'm3');
+      assert.equal(schedule.entries.size, 1);
+      await store.removeRoom({ roomId });
+      assert.equal(schedule.entries.size, 0);
+      assert.equal(await store.view({ roomId }), null);
+    } finally { await store.close(); }
+  });
+});
+
+test('an event bound to a retired TeamAgent reaches the re-hosted one; sharing re-hosts the SuperAgent', async () => {
+  const root = await temp();
+  await host(root, async (ctx, archived) => {
+    const sessions = await fakeSessions(ctx).install();
+    sessions.agents.set('a', { session: session('a') });
+    const store = new TeamState(ctx, { ...freshChat(), access: { grants: [] } }, { teamAgentsDir: join(root, 'agents') });
+    try {
+      await store.save({ roomId: 'one', expectedRevision: 0, changes: { name: 'Echo', runtime: 'a' } });
+      assert.equal(await store.resolveRuntime('a'), 'a');
+      assert.equal(await store.resolveRuntime('unknown'), null);
+
+      archived.push('a');
+      await store.archived('a');
+      assert.equal(await store.resolveRuntime('a'), 'm1');
+      const view = await store.view({ roomId: 'one' });
+      assert.equal(view.runtime, 'm1');
+
+      const shared = await store.shareSummaries({ expectedRevision: 0, projects: [{ roomId: 'one', revision: view.revision }] });
+      assert.equal(shared.sessionId, 'm2');
+      assert.equal(shared.revision, 1);
+      assert.deepEqual(sessions.created.at(-1), { agentPreset: 'super-agent', cwd: join(root, 'agents', 'super-agent') });
+
+      archived.push('m2');
+      await store.archived('m2');
+      assert.equal((await store.supervisorState()).runtime, null);
+      const again = await store.shareSummaries({ expectedRevision: 2, projects: [{ roomId: 'one', revision: view.revision }] });
+      assert.equal(again.sessionId, 'm3');
+      assert.equal(again.revision, 3);
+      await assert.rejects(store.shareSummaries({ expectedRevision: 0, projects: [{ roomId: 'one', revision: view.revision }] }), /revision/);
+    } finally { await store.close(); }
+  });
+});
+
+test('a TeamAgent archived while the plugin was not running is retired by the routine check', async () => {
+  const root = await temp(), roomId = 'one';
+  const due = Date.parse('2030-01-02T09:00:00.000Z');
+  const schedule = fakeSchedule(new Date(due).toISOString());
+  await host(root, async (ctx, archived) => {
+    const sessions = await fakeSessions(ctx).install();
+    sessions.agents.set('a', { session: session('a') });
+    await ctx.plugin(c => { c.provide('schedule', schedule); });
+    const store = new TeamState(ctx, { ...freshChat(), access: { grants: [], isShared: () => false } }, { teamAgentsDir: join(root, 'agents') });
+    try {
+      await store.save({ roomId, expectedRevision: 0, changes: { name: 'Echo', runtime: 'a' } });
+      await store.addRoutine({ roomId, expectedRevision: 1, title: 'Daily review', time: '09:00', weekdays: [1, 2, 3, 4, 5, 6, 7], timeZone: 'UTC' });
+      archived.push('a'); // no archive event reaches the store
+      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), [{ roomId, runtime: 'm1' }]);
+      assert.equal(schedule.entries.get('sched-1').status, 'active');
+      assert.deepEqual(schedule.entries.get('sched-1').target, { kind: 'session', sessionId: 'm1' });
+      assert.deepEqual(membersOf(store), [{ kind: 'session', sessionId: 'm1', alias: 'TeamAgent' }]);
+    } finally { await store.close(); }
+  });
+});
+
+test('a role can be deleted while its member is lost, and not while the member is live', async () => {
+  await host(await temp(), async (ctx, archived, workspaces) => {
+    await fakeSessions(ctx, workspaces).install();
+    const store = new TeamState(ctx, { ...freshChat(), access: { grants: [] } });
+    try {
+      const team = await store.save({ roomId: 'one', expectedRevision: 0, changes: { roles: [{ name: 'QA', duties: '' }, { name: 'Ops', duties: '' }] } });
+      const [qa, ops] = team.roles.map(r => r.id);
+      const bound = await store.createMember({ roomId: 'one', roleId: qa, expectedRevision: 1, workspaceId: 'w1', confirmInvite: true });
+      await assert.rejects(store.save({ roomId: 'one', expectedRevision: bound.revision, changes: { roles: [{ id: ops, name: 'Ops', duties: '' }] } }), /assigned/i);
+      archived.push('s1');
+      const lost = await store.view({ roomId: 'one' });
+      assert.equal(lost.bindings[0].sessionId, null);
+      const removed = await store.save({ roomId: 'one', expectedRevision: lost.revision, changes: { roles: [{ id: ops, name: 'Ops', duties: '' }] } });
+      assert.deepEqual(removed.bindings, []);
+      assert.deepEqual(removed.roles.map(r => r.id), [ops]);
     } finally { await store.close(); }
   });
 });

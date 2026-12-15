@@ -130,6 +130,7 @@ test('group rail opens matching native and remote sessions without same-id fallb
   const {child,requests,opened,render,responses}=await harness(t);
   responses.teamRoles=[{id:'one',name:'Local reviewer',sessionId:'same'},{id:'two',name:'Vacant QA',sessionId:null}];
   const chat=child('RoomChat');
+  chat();await new Promise(resolve=>setImmediate(resolve));
   // The member tab is the default, so the pane is present without a click.
   const pane=child('MemberPane',chat);
   pane();await new Promise(resolve=>setImmediate(resolve));
@@ -248,7 +249,7 @@ test('manager panel is read-only on open, uses explicit workspace and limits sum
   await btn(panel,'superNew').props.onClick();
   assert.deepEqual(requests.at(-1).args,{expectedRevision:0});
   await btn(panel,'superShare').props.onClick();
-  assert.deepEqual(requests.at(-1).args,{expectedRevision:4,projects:[{roomId:'one',revision:7}]});
+  assert.deepEqual(requests.find(r=>r.endpoint==='shareSummaries').args,{expectedRevision:4,projects:[{roomId:'one',revision:7}]});
   const approval=nodes(panel()).find(n=>n.props?.name==='approval');
   assert.equal(approval.props.required,true); assert.ok(!approval.props.defaultChecked);
   btn(panel,'projectAdd').props.onClick();
@@ -612,24 +613,71 @@ test("Team shows device-level sync counts, manually refreshes, and keeps revoked
   assert.equal(findByAriaLabel(roomSettings(child)(), "removeMember: Alice").props.disabled, true);
 });
 
-test("Team member picker shares history only on the first device invitation with explicit consent", async t => {
+test("the members tab adds sessions and role members from one dialog, sharing history only on a first device invitation", async t => {
   const { child, responses, requests, members } = await harness(t);
+  responses.teamRoles = { roles: [{ id: 'r1', name: 'QA', sessionId: null, workspaceId: null }], revision: 5, manager: { name: 'One', runtime: 'same' } };
   responses.listRooms[0].distributed = true;
   members.splice(1, 1);
-  const config = roomSettings(child);
-  config(); await settle();
-  const pick = host => nodes(config()).find(n => n.type === "select").props.onChange(field(host));
-  const history = () => findByAriaLabel(config(), "shareHistory");
-  const add = () => nodes(config()).find(n => n.props.className === "dshChatCandidate").props.onClick();
+  const chat = child('RoomChat'); chat(); await settle();
+  assert.equal(nodes(chat()).some(n => n.type.name === 'AddMember'), false, 'the dialog opens only on demand');
+  findByAriaLabel(chat(), 'addMember').props.onClick();
+  const dialog = child('AddMember', chat); dialog(); await settle();
+  assert.equal(nodes(dialog()).find(n => n.type === 'dialog').props.ref.current.open, true);
+  const selects = () => nodes(dialog()).filter(n => n.type === 'select');
+  const pick = host => selects()[0].props.onChange(field(host));
+  const history = () => findByAriaLabel(dialog(), 'shareHistory');
+  const add = () => nodes(dialog()).find(n => n.props.className === 'dshChatCandidate').props.onClick();
   assert.equal(history(), undefined);
-  pick("mac"); assert.equal(history().props.checked, false);
-  history().props.onChange(check(true)); pick("local"); pick("mac");
+  pick('mac'); assert.equal(history().props.checked, false);
+  history().props.onChange(check(true)); pick('local'); pick('mac');
   await add();
   history().props.onChange(check(true)); await add();
-  members.push({ kind: "remote", hostId: "mac", sessionId: "second" });
+  members.push({ kind: 'remote', hostId: 'mac', sessionId: 'second' });
   assert.equal(history(), undefined);
   await add();
-  assert.deepEqual(requests.filter(r => r.endpoint === "addMember").map(r => r.args.member.shareHistory), [undefined, true, undefined]);
+  assert.deepEqual(requests.filter(r => r.endpoint === 'addMember').map(r => r.args.member.shareHistory), [undefined, true, undefined]);
+
+  // A vacant role gets a new session in a chosen project, only after explicit approval.
+  const submit = () => nodes(dialog()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  const create = () => nodes(dialog()).find(n => n.type === 'button' && n.children.includes('createRoleSession'));
+  selects()[3].props.onChange(field('w'));
+  selects()[2].props.onChange(field('r1'));
+  assert.equal(create().props.disabled, true);
+  await submit();
+  assert.equal(requests.some(r => r.endpoint === 'createTeamMember'), false);
+  nodes(dialog()).find(n => n.props.type === 'checkbox').props.onChange(check(true));
+  await submit();
+  assert.deepEqual(requests.find(r => r.endpoint === 'createTeamMember').args, { roomId: 'one', roleId: 'r1', workspaceId: 'w', confirmInvite: true, expectedRevision: 5 });
+});
+
+test('a member whose session is gone stays listed, can be rebuilt now, and can be mentioned', async t => {
+  const { child, requests, responses } = await harness(t);
+  responses.teamRoles = { roles: [{ id: 'r1', name: 'QA', sessionId: null, workspaceId: 'w' }], revision: 5, manager: { name: 'One', runtime: null } };
+  const chat = child('RoomChat'); chat(); await settle();
+  const pane = child('MemberPane', chat); pane(); await settle();
+  assert.ok(nodes(pane()).some(n => n.children.includes('memberLostHint')));
+  assert.ok(!nodes(pane()).some(n => n.children.includes('roleAwaiting: QA')), 'a lost member is not a vacant role');
+  await nodes(pane()).find(n => n.type === 'button' && n.children.includes('memberRehost')).props.onClick();
+  assert.deepEqual(requests.find(r => r.endpoint === 'rehostTeamMember').args, { roomId: 'one', roleId: 'r1', expectedRevision: 5 });
+
+  const chips = () => nodes(findByAriaLabel(chat(), 'mentionSession')).filter(n => n.type === 'button');
+  assert.deepEqual(chips().map(n => n.props.title), ['session:same · idle', 'remote:mac:same · running', 'session:other · offline', 'team:manager', 'team:role:r1']);
+  chips()[4].props.onClick();
+  findByAriaLabel(chat(), 'message').props.onChange(field('hi'));
+  await nodes(chat()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(requests.find(r => r.endpoint === 'send').args.request.mentions, ['team:role:r1']);
+});
+
+test('a task assigned to a role without a session is dispatched to the logical member', async t => {
+  const { child, responses } = await harness(t);
+  const roleId = '11111111-1111-4111-8111-111111111111';
+  responses.teamState = { revision: 2, roles: [{ id: roleId, name: 'QA' }], bindings: [{ roleId, sessionId: null, workspaceId: 'w' }], tasks: [{ id: 'a', title: 'Review', requires: [], status: 'planned', dueAt: null, roleId }], runtime: 'same' };
+  const chat = child('RoomChat');
+  tabsOf(chat()).props.onChange('agenda');
+  const calendar = child('TeamCalendar', chat); calendar(); await settle();
+  const options = nodes(calendar()).filter(n => n.type === 'option').map(n => [n.props.value, n.children[0]]);
+  assert.ok(options.some(([value, label]) => value === `team:role:${roleId}` && label === 'QA'));
+  assert.ok(!options.some(([value]) => String(value).startsWith('session:')), 'no stale session is offered for the lost role');
 });
 
 test("direct invitations cannot carry a checked history permission to another Team", async t => {

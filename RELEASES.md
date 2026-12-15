@@ -1,5 +1,13 @@
 # Releases
 
+## 0.1.0-rc.56 · 2026-12-15
+
+Members are logical: a role keeps its project and preset, and its session is disposable. When a member's session is archived it leaves the room but the member stays, and the next trigger starts a new session in the same project with the same preset: an @mention of the member (`team:role:<id>` / `team:manager`, local authors only), a task dispatched to its role, a webhook bound to the room's TeamAgent, or a confirmed routine that is about to fire. The owner can also rebuild a member now (`rehostTeamMember`).
+
+The TeamAgent takes a seat in the room roster with its session and gives it up when the session is archived or unbound; removing a role member from the room vacates its role. Routine automations of a retired TeamAgent stay paused and resume just before their next occurrence; an automation the owner paused or deleted in DSH is left alone, and deleting the room deletes its routine automations. Sharing a summary re-creates the SuperAgent when its session is gone.
+
+The members tab has a「+」dialog that adds an existing session (this device or a paired one) or a new member for a vacant role; the settings tab no longer adds sessions. Stored records gain `bindings[].workspaceId` / `preset` and `routines[].hold` with defaults, so older records load unchanged; `teamRoles` with `includeManager` also returns `revision`.
+
 ## 0.1.0-rc.55 · 2026-12-15
 
 Room calendar routines: the owner can add a routine (title, local time, every day / weekdays, optional note) in the calendar tab. It becomes a native DSH schedule — daily or weekly — that delivers a prompt to the room's TeamAgent session; delete removes both the record and the automation. A TeamAgent can call the new `routine_create` tool to propose a routine, but agent-created routines stay 待确认 until the owner confirms (`addRoutine` / `confirmRoutine` / `deleteRoutine` RPCs; `TeamState.routines`). Retiring the TeamAgent pauses routine automations and a newly created TeamAgent re-points and re-arms them; `routine_create` is refused for non-TeamAgent sessions. Chat now registers 5 tools.
