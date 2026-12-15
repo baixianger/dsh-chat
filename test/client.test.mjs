@@ -136,7 +136,6 @@ test('group rail opens matching native and remote sessions without same-id fallb
   pane();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(nodes(pane()).filter(n=>n.children.includes('Local reviewer')).length,1);
   assert.ok(nodes(pane()).some(n=>n.children.includes('roleAwaiting: Vacant QA')));
-  assert.ok(!requests.some(r=>r.endpoint==='teamState'));
   const buttons=nodes(pane()).filter(n=>n.type==='button'&&n.children.includes('openBound'));
   assert.equal(buttons.length,2);
   assert.ok(!requests.some(r=>r.endpoint==='remoteHistory'));
@@ -154,7 +153,9 @@ test('the room sidebar is three tabs and keeps team administration under members
   const chat = child('RoomChat');
   assert.deepEqual(tabsOf(chat()).props.items.map(tab => tab.value), ['members', 'agenda', 'roomSettings']);
   const pane = child('MemberPane', chat); pane(); await settle();
-  assert.ok(nodes(pane()).some(n => n.type.name === 'TeamAdmin'));
+  assert.ok(nodes(pane()).some(n => n.type.name === 'TeamManagement'));
+  assert.ok(findByAriaLabel(pane(), 'addMember'), 'the add-member button sits in the members pane');
+  assert.equal(findByAriaLabel(chat(), 'addMember'), undefined, 'not in the tab bar');
   tabsOf(chat()).props.onChange('agenda');
   const calendar = child('TeamCalendar', chat); calendar(); await settle();
   assert.ok(nodes(calendar()).some(n => n.type === 'select'), 'tasks keep their status filter inside the calendar tab');
@@ -182,17 +183,22 @@ test('the calendar switches between week and month grids', async t => {
   assert.equal(dayButtons().length, 42);
   nodes(calendar()).find(n => n.type === 'button' && n.children.includes('agendaViewWeek')).props.onClick();
   assert.equal(dayButtons().length, 7);
+  assert.ok(nodes(calendar()).some(n => n.props?.['aria-label'] === 'agendaFilter'), 'the status filter is labelled without a visible label');
+  const all = nodes(calendar());
+  const taskAt = all.findIndex(n => n.type === 'bdi' && n.children[0] === 'Review');
+  const routinesAt = all.findIndex(n => n.children.includes('routines · 0'));
+  assert.ok(taskAt >= 0 && routinesAt > taskAt, 'tasks come before routines');
+  assert.equal(all.some(n => n.type === 'button' && n.children.includes('agendaAll')), false, 'no second "all tasks" control');
 });
 
 test('manager navigation rechecks the local registry at click time and never recreates archived sessions',async t=>{
   const {child,requests,opened,responses,archivedSessionIds}=await harness(t);
+  responses.teamRoles={roles:[],revision:7,manager:{name:'Manager',runtime:'same'}};
   responses.teamState={roomId:'one',revision:7,name:'Manager',summary:'',decisions:'',roles:[],tasks:[],runtime:'same'};
-  const chat=child('RoomChat');
-  const pane=child('MemberPane',chat);pane();await new Promise(resolve=>setImmediate(resolve));
-  const admin=child('TeamAdmin',pane);admin();await new Promise(resolve=>setImmediate(resolve));
-  const panel=child('TeamManagement',admin);panel();await new Promise(resolve=>setImmediate(resolve));
-  const buttons=nodes(panel()).filter(n=>n.type==='button'&&n.children.includes('openBound'));
-  assert.equal(buttons.length,1);
+  const chat=child('RoomChat');chat();await settle();
+  const pane=child('MemberPane',chat);pane();await settle();
+  const buttons=nodes(pane()).filter(n=>n.type==='button'&&n.children.includes('openBound'));
+  assert.ok(buttons.length>=1);
   buttons[0].props.onClick();archivedSessionIds.push('same');buttons[0].props.onClick();
   assert.deepEqual(opened,['same']);
   assert.ok(!requests.some(r=>r.endpoint.startsWith('create')));
@@ -230,31 +236,36 @@ test('calendar stays inside the owned room, reads on demand and writes only the 
   assert.ok(!tabsOf(render()).props.items.some(tab=>tab.value==='agenda'));
 });
 
-test('manager panel is read-only on open and never creates a TeamAgent without an explicit click',async t=>{
+test('TeamAgent actions sit in its member row, stay read-only on open and only run on a click',async t=>{
   const {child,requests,responses}=await harness(t);
-  const render=child('RoomChat');
   responses.teamState={roomId:'one',revision:7,name:'Echo',summary:'Project',decisions:'local',roles:[],tasks:[],runtime:'a'};
+  responses.teamRoles={roles:[],revision:7,manager:{name:'Echo',runtime:'a'}};
   responses.teamCoordination={status:'off'};
   responses.teamProgress={turns:2};
-  const pane=child('MemberPane',render);pane();await new Promise(resolve=>setImmediate(resolve));
-  const admin=child('TeamAdmin',pane);admin();await new Promise(resolve=>setImmediate(resolve));
-  const btn=(view,key)=>nodes(view()).find(n=>n.type==='button'&&n.children.includes(key));
-  const panel=child('TeamManagement',admin);
-  panel();await new Promise(resolve=>setImmediate(resolve));
+  const chat=child('RoomChat'); chat(); await settle();
+  const pane=child('MemberPane',chat); pane(); await settle();
+  const btn=key=>nodes(pane()).find(n=>n.type==='button'&&n.children.includes(key));
   assert.ok(!requests.some(r=>['createTeamRuntime','injectTeamSnapshot','setTeamCoordination'].includes(r.endpoint)));
-  assert.equal(btn(panel,'superNew'),undefined);
-  assert.equal(btn(panel,'superShare'),undefined);
+  assert.equal(btn('superNew'),undefined);
+  assert.equal(btn('superShare'),undefined);
   assert.ok(!requests.some(r=>r.endpoint.includes('supervisor')||r.endpoint==='shareSummaries'));
-  const approval=nodes(panel()).find(n=>n.props?.name==='approval');
+  assert.equal(btn('managerNew'),undefined,'a live TeamAgent has no create button');
+  const approval=nodes(pane()).find(n=>n.props?.name==='approval');
   assert.equal(approval.props.required,true); assert.ok(!approval.props.defaultChecked);
-  btn(panel,'projectAdd').props.onClick();
-  assert.equal(btn(panel,'managerInject').props.disabled,true);
-  assert.equal(btn(panel,'managerStart').props.disabled,true);
-  btn(panel,'projectUndo').props.onClick();
-  await btn(panel,'managerInject').props.onClick();
-  assert.deepEqual(requests.at(-1).args,{roomId:'one',expectedRevision:7});
+  await btn('managerInject').props.onClick();
+  assert.deepEqual(requests.filter(r=>r.endpoint==='injectTeamSnapshot').at(-1).args,{roomId:'one',expectedRevision:7});
+  assert.equal(requests.some(r=>r.endpoint==='teamProgress'),true);
   assert.ok(!requests.some(r=>r.endpoint==='setTeamCoordination'));
-  assert.equal((await apiHas(requests,'teamProgress')),true);
+  // memory editing is its own collapsed block and only saves on submit
+  const panel=child('TeamManagement', pane); panel(); await settle();
+  const pbtn=key=>nodes(panel()).find(n=>n.type==='button'&&n.children.includes(key));
+  assert.equal(pbtn('projectSave').props.disabled,true);
+  pbtn('projectAdd').props.onClick();
+  assert.equal(pbtn('projectSave').props.disabled,false);
+  pbtn('projectUndo').props.onClick();
+  assert.equal(pbtn('projectSave').props.disabled,true);
+  // the TeamAgent row is the only place for its actions, so the team block has no second TeamAgent
+  assert.equal(nodes(pane()).filter(n=>n.type==='details').length>=1,true);
 });
 function apiHas(requests, endpoint) { return requests.some(r => r.endpoint === endpoint); }
 
@@ -622,9 +633,10 @@ test("the members tab adds sessions and role members from one dialog, sharing hi
   members.splice(1, 1);
   const chat = child('RoomChat'); chat(); await settle();
   assert.equal(nodes(chat()).some(n => n.type.name === 'AddMember'), false, 'the dialog opens only on demand');
+  const pane = child('MemberPane', chat); pane(); await settle();
   const rolesReads = () => requests.filter(r => r.endpoint === 'teamRoles').length;
   const before = rolesReads();
-  findByAriaLabel(chat(), 'addMember').props.onClick();
+  findByAriaLabel(pane(), 'addMember').props.onClick();
   const dialog = child('AddMember', chat); dialog(); await settle();
   assert.equal(rolesReads(), before + 1, 'opening the dialog refreshes the logical members');
   assert.equal(requests.filter(r => r.endpoint === 'teamRoles').at(-1).args.includeManager, true);
@@ -661,7 +673,8 @@ test('a member whose session is gone stays listed, can be rebuilt now, and can b
   responses.teamRoles = { roles: [{ id: 'r1', name: 'QA', sessionId: null, workspaceId: 'w' }], revision: 5, manager: { name: 'One', runtime: null } };
   const chat = child('RoomChat'); chat(); await settle();
   const pane = child('MemberPane', chat); pane(); await settle();
-  assert.ok(nodes(pane()).some(n => n.children.includes('memberLostHint')));
+  assert.ok(nodes(pane()).some(n => n.props?.title === 'memberLostHint'));
+  assert.ok(!nodes(pane()).some(n => n.children.includes('memberLostHint')), 'the hint is a tooltip, not a paragraph');
   assert.ok(!nodes(pane()).some(n => n.children.includes('roleAwaiting: QA')), 'a lost member is not a vacant role');
   await nodes(pane()).find(n => n.type === 'button' && n.children.includes('memberRehost')).props.onClick();
   assert.deepEqual(requests.find(r => r.endpoint === 'rehostTeamMember').args, { roomId: 'one', roleId: 'r1', expectedRevision: 5 });

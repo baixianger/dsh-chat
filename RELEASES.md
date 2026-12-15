@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.59 · 2026-12-15
+
+Right panel layout pass. 成员: a visible「成员 · N」header carries the「+」add-member button (it left the tab bar); the TeamAgent row now owns its actions (Send current snapshot, Unbind, Periodic coordination, Ended turns) and the duplicate TeamAgent block and Members list inside 团队管理 are gone, leaving only a collapsed project-memory/roles form. 日历: the toolbar is Week | Month, Today, Refresh, Add task; the status filter has no visible label (aria-label only); a picked day shows「Clear day」instead of a second「All tasks」; the task list now comes before Routines. 设置: the distributed-Team hint became a tooltip, and the missing 删除群 / 删除这个群？ labels are fixed. Helper paragraphs in the panel were shortened or moved to tooltips; the English room header now says「1 member」.
+
 ## 0.1.0-rc.58 · 2026-12-15
 
 共享与权限 is now project-first: the sidebar lists 本机上限, the projects (workspaces) and the paired machines. Picking a project shows its sessions, then one row per machine with the 不共享 / 只读 / 读取并发消息 choice (grants stay per project). Picking a machine opens that machine's settings (routes, unpair) in the body, so the gear button next to each machine in the Rooms panel is gone and the per-device settings no longer open from there.
