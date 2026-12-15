@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.52 · 2026-12-15
+
+Chat's webhook target provider now answers `callerTargets(sessionId)`: a room's TeamAgent (its `runtime`) is offered itself as a webhook target; no other session gets one. `TeamState.managedRooms()` backs this. The target can therefore never be another room or an arbitrary session.
+
 ## 0.1.0-rc.51 · 2026-12-15
 
 Room settings can delete a locally hosted room after an inline confirmation (`deleteRoom` RPC): the room, its transcript and its TeamState record are removed; an active coordination schedule is paused first. Team-backed (distributed) rooms are not deletable yet, and the TeamAgent session is left in place for the owner to archive. Also adds the delete action's client flow and tests.

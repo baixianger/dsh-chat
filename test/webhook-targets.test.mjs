@@ -58,3 +58,17 @@ test("delivery hands the session to the bridge contract", async () => {
   assert.equal(delivered[0].payload.text, "event");
   await assert.rejects(provider.deliver({ kind: "room-member" }, {}), /sessionId/);
 });
+
+test("only a room's TeamAgent can create a webhook, targeting its own session", async () => {
+  const provider = createRoomTargets({
+    rooms, isLive: (id) => id === "ta-1", deliver: async () => {},
+    managedRooms: async () => [{ roomId: "room-1", name: "Release", runtime: "ta-1" }, { roomId: "room-2", name: "Ops", runtime: "ta-2" }]
+  });
+  assert.deepEqual(await provider.callerTargets("ta-1"), [
+    { id: "room-1:ta-1", label: "Release / TeamAgent", status: "live", target: { kind: "session", sessionId: "ta-1" } }
+  ]);
+  assert.deepEqual(await provider.callerTargets("s-local"), []);
+  assert.deepEqual(await provider.callerTargets("ta-2"), [
+    { id: "room-2:ta-2", label: "Ops / TeamAgent", status: "offline", target: { kind: "session", sessionId: "ta-2" } }
+  ]);
+});
