@@ -151,7 +151,7 @@ test('the room sidebar is three tabs: members, calendar and memory; settings is 
   const { child, responses } = await harness(t);
   responses.teamState = { revision: 1, roles: [], tasks: [], runtime: null };
   const chat = child('RoomChat');
-  assert.deepEqual(tabsOf(chat()).props.items.map(tab => tab.value), ['members', 'agenda', 'memory']);
+  assert.deepEqual(tabsOf(chat()).props.items.map(tab => tab.value), ['overview', 'members', 'agenda', 'memory']);
   const pane = child('MemberPane', chat); pane(); await settle();
   assert.ok(findByAriaLabel(pane(), 'addMember'), 'the add-member button sits in the members pane');
   assert.equal(findByAriaLabel(chat(), 'addMember'), undefined, 'not in the tab bar');
@@ -876,4 +876,19 @@ test('the room header lists member session chips with avatars; the rest fold int
   assert.deepEqual(opened, ['same'], 'a chip opens the real session');
   await items()[0].props.onClick();
   assert.equal(findByAriaLabel(header(), 'moreMembers').props['aria-expanded'], false, 'choosing an item closes the menu');
+});
+
+
+test('the overview tab shows participating machines, recent work and memory documents', async t => {
+  const { child, responses, requests } = await harness(t);
+  responses.teamState = { revision: 3, name: 'One', summary: '', roles: [{ id: 'r1', name: 'QA' }], tasks: [{ id: 'a', title: 'Review', status: 'working', updatedAt: 5, roleId: 'r1', requires: [] }], routines: [{ id: 'x' }], runtime: 'same' };
+  responses.teamRoles = { roles: [], revision: 3, manager: { name: 'One', runtime: 'same' } };
+  responses.teamMemoryFiles = [{ name: 'AGENTS.md', mtime: 1, size: 10 }];
+  const chat = child('RoomChat'); chat(); await settle();
+  tabsOf(chat()).props.onChange('overview');
+  const overview = child('OverviewPane', chat); overview(); await settle();
+  assert.ok(nodes(overview()).some(n => n.children.includes('machines · 2')), 'the card counts the hosts taking part in the room');
+  assert.ok(nodes(overview()).some(n => n.props.title === 'Review'), 'recent tasks are listed');
+  assert.ok(nodes(overview()).some(n => n.children.includes('AGENTS.md')), 'memory documents are listed');
+  assert.ok(requests.some(r => r.endpoint === 'teamMemoryFiles' && r.args.roomId === 'one'));
 });

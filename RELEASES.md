@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.62 · 2026-12-15
+
+A first 「概览」 tab (owner only) gives the room chat a status card in the right panel, after the DSH session right sidebar: 「机器」 lists each host taking part (StateDot online/idle + how many member sessions it holds), 「近期工作」 lists the last active tasks (title, status, role) plus status counts, Routine count and the TeamAgent's completed turns, and 「文档」 lists files in the room's TeamAgent memory directory. Adds the owner-only `teamMemoryFiles` RPC (name, mtime, size only).
+
 ## 0.1.0-rc.61 · 2026-12-15
 
 Right panel second pass: the tabs are now 成员 / 日历 / 记忆, and 聊天设置 moved out of the tabs into a gear button next to them that opens a room settings dialog (delete room, remove members, distributed toggle). 记忆 is the project memory and roles form that used to sit at the bottom of 成员; the team record, progress and coordination are loaded once in the room view and shared with the TeamAgent row and the memory tab. Non-owners see only 成员 (the gear still opens the read-only settings).
