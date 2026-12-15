@@ -143,23 +143,28 @@ test('group rail opens matching native and remote sessions without same-id fallb
   buttons[1].props.onClick();assert.deepEqual(opened,['same']);
   const target=nodes(render()).find(n=>n.type.name==='DirectSession');
   assert.equal(target.props.host.hostId,'mac');assert.equal(target.props.session.id,'same');
-  tabsOf(chat()).props.onChange('roomSettings');
+  tabsOf(chat()).props.onChange('memory');
   assert.ok(!nodes(chat()).some(n=>n.type.name==='MemberPane'));
 });
 
-test('the room sidebar is three tabs and keeps team administration under members', async t => {
+test('the room sidebar is three tabs: members, calendar and memory; settings is a dialog from the gear', async t => {
   const { child, responses } = await harness(t);
   responses.teamState = { revision: 1, roles: [], tasks: [], runtime: null };
   const chat = child('RoomChat');
-  assert.deepEqual(tabsOf(chat()).props.items.map(tab => tab.value), ['members', 'agenda', 'roomSettings']);
+  assert.deepEqual(tabsOf(chat()).props.items.map(tab => tab.value), ['members', 'agenda', 'memory']);
   const pane = child('MemberPane', chat); pane(); await settle();
-  assert.ok(nodes(pane()).some(n => n.type.name === 'TeamManagement'));
   assert.ok(findByAriaLabel(pane(), 'addMember'), 'the add-member button sits in the members pane');
   assert.equal(findByAriaLabel(chat(), 'addMember'), undefined, 'not in the tab bar');
   tabsOf(chat()).props.onChange('agenda');
   const calendar = child('TeamCalendar', chat); calendar(); await settle();
   assert.ok(nodes(calendar()).some(n => n.type === 'select'), 'tasks keep their status filter inside the calendar tab');
+  tabsOf(chat()).props.onChange('memory');
+  const memory = child('MemoryPane', chat); memory(); await settle();
+  assert.ok(nodes(memory()).some(n => n.type.name === 'TeamManagement'), 'the memory tab holds the project memory form');
+  findByAriaLabel(chat(), 'roomSettings').props.onClick();
+  assert.ok(nodes(chat()).some(n => n.type.name === 'RoomSettingsDialog'), 'the gear opens the room settings dialog');
 });
+
 
 test('a TeamAgent-proposed routine waits for the owner to confirm it', async t => {
   const { child, requests, responses } = await harness(t);
@@ -221,7 +226,6 @@ test('calendar stays inside the owned room, reads on demand and writes only the 
   const {child,requests,responses}=await harness(t);
   const render=child('RoomChat');
   assert.ok(tabsOf(render()).props.items.some(tab=>tab.value==='agenda'));
-  assert.ok(!requests.some(r=>r.endpoint==='teamState'));
   responses.teamState={revision:3,roles:[],tasks:[{id:'a',title:'Review',requires:[],status:'planned',dueAt:null}]};
   responses.updateTeamTask={...responses.teamState,revision:4,tasks:[]};
   tabsOf(render()).props.onChange('agenda');
@@ -256,8 +260,10 @@ test('TeamAgent actions sit in its member row, stay read-only on open and only r
   assert.deepEqual(requests.filter(r=>r.endpoint==='injectTeamSnapshot').at(-1).args,{roomId:'one',expectedRevision:7});
   assert.equal(requests.some(r=>r.endpoint==='teamProgress'),true);
   assert.ok(!requests.some(r=>r.endpoint==='setTeamCoordination'));
-  // memory editing is its own collapsed block and only saves on submit
-  const panel=child('TeamManagement', pane); panel(); await settle();
+  // memory editing lives on its own tab and only saves on submit
+  tabsOf(chat()).props.onChange('memory');
+  const memory=child('MemoryPane', chat); memory(); await settle();
+  const panel=child('TeamManagement', memory); panel(); await settle();
   const pbtn=key=>nodes(panel()).find(n=>n.type==='button'&&n.children.includes(key));
   assert.equal(pbtn('projectSave').props.disabled,true);
   pbtn('projectAdd').props.onClick();
@@ -592,8 +598,9 @@ test("Room creation keeps the old request by default and sends distributed only 
 
 function roomSettings(child) {
   const chat = child("RoomChat");
-  tabsOf(chat()).props.onChange("roomSettings");
-  return child("RoomConfig", chat);
+  findByAriaLabel(chat(), "roomSettings").props.onClick();
+  const dialog = child("RoomSettingsDialog", chat); dialog();
+  return child("RoomConfig", dialog);
 }
 
 test("only locally hosted rooms without remote members can be upgraded explicitly", async t => {

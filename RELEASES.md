@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.61 · 2026-12-15
+
+Right panel second pass: the tabs are now 成员 / 日历 / 记忆, and 聊天设置 moved out of the tabs into a gear button next to them that opens a room settings dialog (delete room, remove members, distributed toggle). 记忆 is the project memory and roles form that used to sit at the bottom of 成员; the team record, progress and coordination are loaded once in the room view and shared with the TeamAgent row and the memory tab. Non-owners see only 成员 (the gear still opens the read-only settings).
+
 ## 0.1.0-rc.60 · 2026-12-15
 
 Room header follows the DSH session header: room name (20px), inline member/team meta, Sync now on the right; a second row lists member chips with 20px avatars (TeamAgent first). A chip opens the real member session (uiWorkspace.openSession for local, the open hook for remote), so the native session view and its right sidebar are reused instead of rebuilt. Remaining members fold into the trailing … menu together with Add member. Device online/offline/connecting text in the Rooms rail is now a StateDot (green/amber/grey) that keeps the state as aria-label/title. First slice of the ChatRooms room UI plan (notes/chatrooms-room-ui-plan-20261215.md); the unified settings dialog and the 成员 / 日历 / 记忆 tabs remain.
