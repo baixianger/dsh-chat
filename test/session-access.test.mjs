@@ -210,7 +210,7 @@ test("Cordis exposes owner Fetch controls, not agent tools or Typert grant metho
   await root.plugin(plugin, { path: join(dir, "rooms.json") });
   assert.equal(root.get("dshChat").setSessionGrant, undefined);
   assert.equal(root.get("dshChat").setWorkspaceGrant, undefined);
-  assert.equal(tools.length, 4);
+  assert.equal(tools.length, 5);
   const api = async (endpoint, args) => (await fetchRoute.fetch({ json: async () => ({ endpoint, args }) })).json();
   const frame = (kind) => ({ peerId: "A", to: "dsh-chat/2", text: JSON.stringify({ protocol: "dsh-chat/2", kind, ...grant, access: "send" }) });
   assert.equal(await receive(frame("setSessionGrant")), false);

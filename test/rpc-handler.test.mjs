@@ -66,8 +66,8 @@ test("the room route is published as a Fetch route under /api", async () => {
     apply(ctx, { path: join(directory, "rooms.json"), workspacePath: join(directory, "Chatrooms") });
 
     const signal = AbortSignal.abort(new Error("stop tool"));
-    for (const tool of calls.tools) await assert.rejects(tool.execute({ name: "Cancelled", room: "anything", sessionId: "peer", text: "test" }, { signal, agent: { session: { id: "owner" } } }), /stop tool/);
-    assert.equal(calls.tools.length, 4);
+    for (const tool of calls.tools) await assert.rejects(tool.execute({ name: "Cancelled", room: "anything", sessionId: "peer", text: "test", title: "Routine", time: "09:00" }, { signal, agent: { session: { id: "owner" } } }), /stop tool/);
+    assert.equal(calls.tools.length, 5);
 
     assert.deepEqual(calls.injected, [["dshWebhooks"],["storageDomain"],["connection"]], "storage stays optional, the route declares its connection dependency, and the webhook target provider is optional and absent here");
     // The room UI's transport is a Fetch route under `/api` — the single path

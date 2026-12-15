@@ -159,6 +159,16 @@ test('the room sidebar is three tabs and keeps team administration under members
   assert.ok(nodes(calendar()).some(n => n.type === 'select'), 'tasks keep their status filter inside the calendar tab');
 });
 
+test('a TeamAgent-proposed routine waits for the owner to confirm it', async t => {
+  const { child, requests, responses } = await harness(t);
+  responses.teamState = { revision: 3, roles: [], tasks: [], runtime: 'same', routines: [{ id: 'r1', title: 'Standup', time: '09:00', weekdays: [1, 2, 3, 4, 5], confirmed: false }] };
+  const chat = child('RoomChat');
+  tabsOf(chat()).props.onChange('agenda');
+  const calendar = child('TeamCalendar', chat); calendar(); await settle();
+  await nodes(calendar()).find(n => n.type === 'button' && n.children.includes('routineConfirm')).props.onClick();
+  assert.deepEqual(requests.find(r => r.endpoint === 'confirmRoutine').args, { roomId: 'one', expectedRevision: 3, routineId: 'r1' });
+});
+
 test('the calendar switches between week and month grids', async t => {
   const { child, responses } = await harness(t);
   responses.teamState = { revision: 1, roles: [], tasks: [{ id: 'a', title: 'Review', requires: [], status: 'planned', dueAt: Date.now() }], runtime: null };

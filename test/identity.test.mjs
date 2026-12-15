@@ -80,7 +80,7 @@ test('owner controls use Connection Fetch only', async t => {
   assert.equal(saved.ok,true);
   assert.deepEqual(await api('humanProfile'),saved);
   for (const key of ['humanProfile','setHumanProfile','avatarCatalog','roomPortraits','setRoomPortrait']) assert.equal(root.get('dshChat')[key],undefined);
-  assert.equal(tools.length,4);
+  assert.equal(tools.length,5);
 });
 
 async function paired(t) {

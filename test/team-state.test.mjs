@@ -327,3 +327,68 @@ test('removeRoom deletes the team record and its coordination', async () => {
     } finally { await store.close(); }
   });
 });
+
+test('routines arm native schedules and agent proposals wait for owner confirmation', async () => {
+  const root = await temp(), roomId = 'one';
+  let seq = 0;
+  const schedules = new Map();
+  const schedule = {
+    async create(request) {
+      const entry = { ...request, id: 'sched-' + (++seq), updatedAt: 'v1', status: 'active' };
+      schedules.set(entry.id, entry); return entry;
+    },
+    async view({ id }) { return schedules.get(id) ?? { code: 'schedule_not_found' }; },
+    async list({ offset = 0, limit = 100 } = {}) {
+      const items = [...schedules.values()];
+      return { items: items.slice(offset, offset + limit), total: items.length };
+    },
+    async edit(request) {
+      const entry = schedules.get(request.id);
+      if (!entry) return { code: 'schedule_not_found' };
+      if (request.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== entry.updatedAt) return { code: 'schedule_conflict' };
+      if (request.action === 'delete') { schedules.delete(request.id); return { deleted: true, id: request.id }; }
+      const next = { ...entry, ...request.patch, updatedAt: 'v' + (++seq) };
+      if ('active' in (request.patch ?? {})) next.status = request.patch.active ? 'active' : 'paused';
+      schedules.set(request.id, next);
+      return next;
+    }
+  };
+  await host(root, async (ctx, archived) => {
+    await ctx.plugin(c => {
+      c.provide('schedule', schedule);
+      c.provide('agents', { get: sid => ({ session: session(sid) }) });
+      c.provide('agentPresets', { presetForSession: s => s.header.agentPreset });
+    });
+    const store = new TeamState(ctx, { ...chat, access: { grants: [], isShared: () => false } }, { teamAgentsDir: join(root, 'agents') });
+    try {
+      await store.save({ roomId, expectedRevision: 0, changes: { name: 'Echo', runtime: 'a' } });
+      const armed = await store.addRoutine({ roomId, expectedRevision: 1, title: 'Daily review', time: '09:00', weekdays: [1,2,3,4,5,6,7], timeZone: 'UTC' });
+      assert.equal(armed.routines.length, 1);
+      assert.equal(armed.routines[0].confirmed, true);
+      assert.equal(schedules.size, 1);
+      const first = [...schedules.values()][0];
+      assert.deepEqual(first.timing, { kind: 'daily', daily: { time: '09:00:00', time_zone: 'UTC' } });
+      assert.deepEqual(first.target, { kind: 'session', sessionId: 'a' });
+      assert.match(first.title, /^Room routine · /);
+      assert.match(first.prompt, /Daily review/);
+
+      const proposed = await store.proposeRoutine({ roomId, expectedRevision: armed.revision, title: 'Standup', time: '10:30', weekdays: [1,2,3,4,5], timeZone: 'Asia/Shanghai' });
+      assert.equal(proposed.status, 'pending');
+      assert.equal(schedules.size, 1, 'an agent proposal arms nothing before confirmation');
+      await store.confirmRoutine({ roomId, expectedRevision: proposed.revision, routineId: proposed.id });
+      assert.equal(schedules.size, 2);
+      const weekly = [...schedules.values()].find(item => item.timing?.kind === 'weekly');
+      assert.deepEqual(weekly.timing.weekly, { time: '10:30:00', time_zone: 'Asia/Shanghai', weekdays: [1,2,3,4,5] });
+
+      archived.push('a');
+      const retired = await store.view({ roomId });
+      assert.equal(retired.runtime, null);
+      assert.ok([...schedules.values()].every(item => item.status === 'paused'), 'retiring the TeamAgent pauses its routines');
+      assert.equal(retired.routines.length, 2);
+
+      const deleted = await store.deleteRoutine({ roomId, expectedRevision: retired.revision, routineId: retired.routines[0].id });
+      assert.equal(deleted.routines.length, 1);
+      assert.equal(schedules.size, 1);
+    } finally { await store.close(); }
+  });
+});

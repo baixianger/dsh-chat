@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.55 · 2026-12-15
+
+Room calendar routines: the owner can add a routine (title, local time, every day / weekdays, optional note) in the calendar tab. It becomes a native DSH schedule — daily or weekly — that delivers a prompt to the room's TeamAgent session; delete removes both the record and the automation. A TeamAgent can call the new `routine_create` tool to propose a routine, but agent-created routines stay 待确认 until the owner confirms (`addRoutine` / `confirmRoutine` / `deleteRoutine` RPCs; `TeamState.routines`). Retiring the TeamAgent pauses routine automations and a newly created TeamAgent re-points and re-arms them; `routine_create` is refused for non-TeamAgent sessions. Chat now registers 5 tools.
+
 ## 0.1.0-rc.54 · 2026-12-15
 
 The room calendar gains a 周 / 月 view toggle: the month grid shows six weeks with the task count per day, previous/next move by month, and selecting a day shows that day's tasks. Week view is unchanged.
