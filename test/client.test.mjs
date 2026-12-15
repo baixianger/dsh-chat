@@ -351,6 +351,9 @@ test("device groups expand directly into workspaces without a gear; More and pro
     assert.ok(!nodes(summary).some(n => n.type === "button"));
   }
   assert.ok(!nodes(list).some(n => String(n.props?.["aria-label"] ?? "").startsWith("deviceSettings")));
+  const stateLabels = groups.map(group => nodes(group).find(n => n.props?.role === "img")?.props["aria-label"]);
+  assert.deepEqual(stateLabels, ["online", "offline"], 'device state is a StateDot with an aria-label, not text');
+  assert.ok(nodes(groups[0]).some(n => n.type === "dot"));
   assert.equal(groups[0].children[0].children[1][0].type, "details");
   const footer = nodes(page).find(n => n.props.className === "dshChatRoomsFoot");
   assert.equal(findByAriaLabel(list, "pair"), undefined);
@@ -614,12 +617,13 @@ test("Team shows device-level sync counts, manually refreshes, and keeps revoked
   const room = responses.listRooms[0];
   Object.assign(room, { distributed: true, sync: { connected: 2, peers: 3, pending: 1, revoked: false } });
   const chat = child("RoomChat");
-  assert.ok(nodes(chat()).some(n => n.children.includes("teamRecent 2/3 · teamPending 1")));
+  const syncButton = nodes(chat()).find(n => n.type === "button" && n.children.includes("syncTeam"));
+  assert.equal(syncButton.props.title, "teamRecent 2/3 · teamPending 1");
   await button(chat, "syncTeam").props.onClick();
   assert.deepEqual(requests.find(r => r.endpoint === "syncTeam"), { path: "/api/dsh-chat", endpoint: "syncTeam", args: { roomId: "one" } });
   findByAriaLabel(chat(), "message").props.onChange(field("unsent"));
   room.sync.revoked = true;
-  assert.ok(nodes(chat()).some(n => n.children.includes("teamRevoked")));
+  assert.ok(nodes(chat()).some(n => n.children.some(c => typeof c === "string" && c.includes("teamRevoked"))));
   assert.equal(button(chat, "syncTeam"), undefined);
   assert.equal(findByAriaLabel(chat(), "message"), undefined);
   assert.equal(findByAriaLabel(chat(), "send"), undefined);
@@ -842,4 +846,27 @@ test('share permissions: the sidebar lists projects and machines; a project show
   assert.ok(nodes(share()).some(n => n.type.name === 'DeviceSettings'), 'a machine opens its settings in the body');
   assert.equal(nodes(share()).some(n => n.props.className === 'dshChatAccess'), false);
   assert.ok(!requests.some(r => r.endpoint === 'setWorkspaceGrant'));
+});
+
+
+test('the room header lists member session chips with avatars; the rest fold into the overflow menu with Add member', async t => {
+  const { child, members, opened } = await harness(t);
+  members.push({ kind: 'session', sessionId: 'third', alias: 'Third' }, { kind: 'session', sessionId: 'fourth', alias: 'Fourth' });
+  const chat = child('RoomChat'); chat();
+  const header = () => nodes(chat()).find(n => n.props.className === 'dshChatRoomHead');
+  const chips = () => nodes(header()).filter(n => n.props.className === 'dshChatMemberChip');
+  assert.equal(chips().length, 3, 'only the first three members are chips');
+  assert.ok(chips().every(c => nodes(c).some(n => n.props.className === 'dshChatAvatar')), 'chips carry avatars');
+  assert.equal(nodes(header()).find(n => n.type === 'h2').children[0], 'One');
+  const more = findByAriaLabel(header(), 'moreMembers');
+  assert.equal(more.props['aria-expanded'], false);
+  more.props.onClick();
+  const menu = () => nodes(header()).find(n => n.props.className === 'dshChatMemberMenu');
+  assert.ok(menu());
+  const items = () => nodes(menu()).filter(n => n.props.role === 'menuitem');
+  assert.equal(items().length, 3, 'two hidden members plus Add member');
+  await chips()[0].props.onClick();
+  assert.deepEqual(opened, ['same'], 'a chip opens the real session');
+  await items()[0].props.onClick();
+  assert.equal(findByAriaLabel(header(), 'moreMembers').props['aria-expanded'], false, 'choosing an item closes the menu');
 });

@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.60 · 2026-12-15
+
+Room header follows the DSH session header: room name (20px), inline member/team meta, Sync now on the right; a second row lists member chips with 20px avatars (TeamAgent first). A chip opens the real member session (uiWorkspace.openSession for local, the open hook for remote), so the native session view and its right sidebar are reused instead of rebuilt. Remaining members fold into the trailing … menu together with Add member. Device online/offline/connecting text in the Rooms rail is now a StateDot (green/amber/grey) that keeps the state as aria-label/title. First slice of the ChatRooms room UI plan (notes/chatrooms-room-ui-plan-20261215.md); the unified settings dialog and the 成员 / 日历 / 记忆 tabs remain.
+
 ## 0.1.0-rc.59 · 2026-12-15
 
 Right panel layout pass. 成员: a visible「成员 · N」header carries the「+」add-member button (it left the tab bar); the TeamAgent row now owns its actions (Send current snapshot, Unbind, Periodic coordination, Ended turns) and the duplicate TeamAgent block and Members list inside 团队管理 are gone, leaving only a collapsed project-memory/roles form. 日历: the toolbar is Week | Month, Today, Refresh, Add task; the status filter has no visible label (aria-label only); a picked day shows「Clear day」instead of a second「All tasks」; the task list now comes before Routines. 设置: the distributed-Team hint became a tooltip, and the missing 删除群 / 删除这个群？ labels are fixed. Helper paragraphs in the panel were shortened or moved to tooltips; the English room header now says「1 member」.
