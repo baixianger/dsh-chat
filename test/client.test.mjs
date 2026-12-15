@@ -159,6 +159,20 @@ test('the room sidebar is three tabs and keeps team administration under members
   assert.ok(nodes(calendar()).some(n => n.type === 'select'), 'tasks keep their status filter inside the calendar tab');
 });
 
+test('the calendar switches between week and month grids', async t => {
+  const { child, responses } = await harness(t);
+  responses.teamState = { revision: 1, roles: [], tasks: [{ id: 'a', title: 'Review', requires: [], status: 'planned', dueAt: Date.now() }], runtime: null };
+  const chat = child('RoomChat');
+  tabsOf(chat()).props.onChange('agenda');
+  const calendar = child('TeamCalendar', chat); calendar(); await settle();
+  const dayButtons = () => nodes(calendar()).filter(n => n.type === 'button' && n.children.some(c => c?.type === 'b'));
+  assert.equal(dayButtons().length, 7);
+  nodes(calendar()).find(n => n.type === 'button' && n.children.includes('agendaViewMonth')).props.onClick();
+  assert.equal(dayButtons().length, 42);
+  nodes(calendar()).find(n => n.type === 'button' && n.children.includes('agendaViewWeek')).props.onClick();
+  assert.equal(dayButtons().length, 7);
+});
+
 test('manager navigation rechecks the local registry at click time and never recreates archived sessions',async t=>{
   const {child,requests,opened,responses,archivedSessionIds}=await harness(t);
   responses.teamState={roomId:'one',revision:7,name:'Manager',summary:'',decisions:'',roles:[],tasks:[],runtime:'same'};

@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.54 · 2026-12-15
+
+The room calendar gains a 周 / 月 view toggle: the month grid shows six weeks with the task count per day, previous/next move by month, and selecting a day shows that day's tasks. Week view is unchanged.
+
 ## 0.1.0-rc.53 · 2026-12-15
 
 The room sidebar is now three tabs: 成员 / 日历 / 设置. Team administration (roles, TeamAgent, SuperAgent, coordination) moved into a collapsed 团队管理 section inside the members tab; the task list and its status filter now live inside the calendar tab, so the separate 任务 and 团队管理 tabs are gone. Month view and routines are still to come.
