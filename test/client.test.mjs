@@ -5,7 +5,7 @@ import test from "node:test";
 const requireClient = react => id => {
   if (id === "react") return react;
   assert.equal(id, "@deepseek-ai/dsh-client-ui-primitives/client");
-  return { StateDot: "dot", MarkdownText: "markdown", UserMessageBubble: "bubble" };
+  return { StateDot: "dot", MarkdownText: "markdown", UserMessageBubble: "bubble", SegmentedTabs: "segmentedTabs" };
 };
 
 test("client contributes a left-rail rooms panel instead of hijacking a session", async () => {
@@ -130,7 +130,7 @@ test('group rail opens matching native and remote sessions without same-id fallb
   const {child,requests,opened,render,responses}=await harness(t);
   responses.teamRoles=[{id:'one',name:'Local reviewer',sessionId:'same'},{id:'two',name:'Vacant QA',sessionId:null}];
   const chat=child('RoomChat');
-  findByAriaLabel(chat(),'members').props.onClick();
+  // The member tab is the default, so the pane is present without a click.
   const pane=child('MemberPane',chat);
   pane();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(nodes(pane()).filter(n=>n.children.includes('Local reviewer')).length,1);
@@ -143,7 +143,7 @@ test('group rail opens matching native and remote sessions without same-id fallb
   buttons[1].props.onClick();assert.deepEqual(opened,['same']);
   const target=nodes(render()).find(n=>n.type.name==='DirectSession');
   assert.equal(target.props.host.hostId,'mac');assert.equal(target.props.session.id,'same');
-  findByAriaLabel(chat(),'members').props.onClick();
+  tabsOf(chat()).props.onChange('roomSettings');
   assert.ok(!nodes(chat()).some(n=>n.type.name==='MemberPane'));
 });
 
@@ -152,7 +152,7 @@ test('manager navigation rechecks the local registry at click time and never rec
   responses.teamState={roomId:'one',revision:7,name:'Manager',summary:'',decisions:'',roles:[],tasks:[],runtime:'same'};
   responses.supervisorState={runtime:'missing',revision:1};
   const chat=child('RoomChat');
-  findByAriaLabel(chat(),'projectManage').props.onClick();
+  tabsOf(chat()).props.onChange('projectManage');
   const calendar=child('TeamCalendar',chat);calendar();await new Promise(resolve=>setImmediate(resolve));
   const panel=child('TeamManagement',calendar);panel();await new Promise(resolve=>setImmediate(resolve));
   const buttons=nodes(panel()).filter(n=>n.type==='button'&&n.children.includes('openBound'));
@@ -166,7 +166,7 @@ test('task status filter does not count unconfirmed delivery as receipt',async t
   const {child,responses}=await harness(t);
   const chat=child('RoomChat');
   responses.teamState={revision:1,roles:[],tasks:[true,false].map((acknowledged,i)=>({id:String(i),title:`Task ${i}`,requires:[],status:'dispatched',dispatch:{acknowledged,recipient:'session:a'},dueAt:null}))};
-  findByAriaLabel(chat(),'groupTasks').props.onClick();
+  tabsOf(chat()).props.onChange('groupTasks');
   const tasks=child('TeamCalendar',chat);tasks();await new Promise(resolve=>setImmediate(resolve));
   const select=nodes(tasks()).find(n=>n.type==='select');
   for(const [value,title] of [['dispatched','Task 0'],['unconfirmed','Task 1']]){
@@ -178,11 +178,11 @@ test('task status filter does not count unconfirmed delivery as receipt',async t
 test('calendar stays inside the owned room, reads on demand and writes only the selected task revision',async t=>{
   const {child,requests,responses}=await harness(t);
   const render=child('RoomChat');
-  const entry=findByAriaLabel(render(),'agenda');
-  assert.ok(entry);assert.ok(!requests.some(r=>r.endpoint==='teamState'));
+  assert.ok(tabsOf(render()).props.items.some(tab=>tab.value==='agenda'));
+  assert.ok(!requests.some(r=>r.endpoint==='teamState'));
   responses.teamState={revision:3,roles:[],tasks:[{id:'a',title:'Review',requires:[],status:'planned',dueAt:null}]};
   responses.updateTeamTask={...responses.teamState,revision:4,tasks:[]};
-  entry.props.onClick();
+  tabsOf(render()).props.onChange('agenda');
   const calendar=child('TeamCalendar',render);
   calendar();await new Promise(resolve=>setImmediate(resolve));
   const buttons=()=>nodes(calendar()).filter(n=>n.type==='button');
@@ -191,7 +191,7 @@ test('calendar stays inside the owned room, reads on demand and writes only the 
   assert.deepEqual(requests.find(r=>r.endpoint==='updateTeamTask').args,{roomId:'one',expectedRevision:3,action:{type:'transition',id:'a',status:'working',note:''}});
   assert.ok(!requests.some(r=>r.endpoint==='setTeamCoordination'));
   responses.listRooms[0].hostId='foreign';
-  assert.ok(!findByAriaLabel(render(),'agenda'));
+  assert.ok(!tabsOf(render()).props.items.some(tab=>tab.value==='agenda'));
 });
 
 test('manager panel is read-only on open, uses explicit workspace and limits summary sharing to one revision',async t=>{
@@ -202,7 +202,7 @@ test('manager panel is read-only on open, uses explicit workspace and limits sum
   responses.teamProgress={turns:2};
   responses.supervisorState=null;
   responses.createSupervisor={runtime:'super',revision:4};
-  findByAriaLabel(render(),'projectManage').props.onClick();
+  tabsOf(render()).props.onChange('projectManage');
   const calendar=child('TeamCalendar',render);
   calendar();await new Promise(resolve=>setImmediate(resolve));
   const btn=(view,key)=>nodes(view()).find(n=>n.type==='button'&&n.children.includes(key));
@@ -525,7 +525,7 @@ test("Room creation keeps the old request by default and sends distributed only 
 
 function roomSettings(child) {
   const chat = child("RoomChat");
-  findByAriaLabel(chat(), "roomSettings").props.onClick();
+  tabsOf(chat()).props.onChange("roomSettings");
   return child("RoomConfig", chat);
 }
 
@@ -670,6 +670,22 @@ function fakeReact() {
     }
   };
 }
+
+/** Walk a rendered tree for the first element of one type. */
+function findByType(node, type) {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findByType(child, type);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (node === null || typeof node !== "object") return undefined;
+  if (node.type === type) return node;
+  return findByType(node.children ?? [], type);
+}
+
+const tabsOf = (tree) => findByType(tree, "segmentedTabs");
 
 /** Walk a rendered tree for the first element carrying one aria-label. */
 function findByAriaLabel(node, label) {

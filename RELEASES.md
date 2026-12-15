@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.47 · 2026-12-15 (published)
+
+Replace the room's narrow icon rail with one right sidebar built on DSH's `SegmentedTabs` primitive. Members, calendar, tasks, team management and room settings are tabs in that single panel (the owner-only tabs disappear for non-owners); the panel is open whenever a room is selected, and narrower containers show the panel instead of the thread. The old rail and its Escape/close handling are gone.
+
 ## 0.1.0-rc.46 · 2026-12-15 (published)
 
 Remove the member-selection helper line ("Select one or more online members…" / 点击在线成员可多选…) and its "Clear selection" control from the room composer. The stale-selection warning still appears when a chosen member leaves.
