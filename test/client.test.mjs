@@ -162,7 +162,8 @@ test('the room sidebar is three tabs: members, calendar and memory; settings is 
   const memory = child('MemoryPane', chat); memory(); await settle();
   assert.ok(nodes(memory()).some(n => n.type.name === 'TeamManagement'), 'the memory tab holds the project memory form');
   findByAriaLabel(chat(), 'roomSettings').props.onClick();
-  assert.ok(nodes(chat()).some(n => n.type.name === 'RoomSettingsDialog'), 'the gear opens the room settings dialog');
+  const settings = child('RoomsSettings'); settings();
+  assert.ok(nodes(settings()).some(n => n.type.name === 'RoomConfig'), 'the gear opens the room settings section');
 });
 
 
@@ -316,13 +317,15 @@ test("pairing accepts a legacy ticket via Weave; grants are scoped to one device
   const { render, child, requests } = await harness(t);
   findByAriaLabel(render(), "more").props.onClick();
   findByAriaLabel(render(), "pair").props.onClick();
-  const pair = child("DeviceSettings"); pair(); await new Promise(resolve => setImmediate(resolve));
+  const settings = child("RoomsSettings"); settings();
+  const pair = child("DeviceSettings", settings); pair(); await new Promise(resolve => setImmediate(resolve));
   nodes(pair()).find(n => n.type === "textarea" && !n.props.readOnly).props.onChange({ target: { value: "peer-ticket" } });
   await nodes(pair()).find(n => n.type === "button" && n.children.includes("trust")).props.onClick();
   assert.deepEqual(requests.find(r => r.endpoint === "trust"), { path: "/api/dsh-weave", endpoint: "trust", args: { ticket: "peer-ticket" } });
   findByAriaLabel(render(), "more").props.onClick();
   findByAriaLabel(render(), "sharePermissions").props.onClick();
-  const share = child("SharePermissions"); share(); await settle();
+  const settings2 = child("RoomsSettings"); settings2();
+  const share = child("SharePermissions", settings2); share(); await settle();
   nodes(share()).find(n => n.type === "button" && n.children.includes("Local")).props.onClick();
   assert.ok(nodes(share()).some(n => n.children.includes("Alice")), 'the project lists its sessions');
   assert.ok(nodes(share()).some(n => n.children.includes("mac")) === false, 'machines are labelled by name, not by host id');
@@ -336,9 +339,10 @@ const check = checked => ({ target: { checked } });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 async function openDevice({ render, child }, key = "pair") {
-  if (key === "pair") findByAriaLabel(render(), "more").props.onClick();
+  findByAriaLabel(render(), "more").props.onClick();
   findByAriaLabel(render(), key).props.onClick();
-  const view = child("DeviceSettings"); view(); await settle();
+  const settings = child("RoomsSettings"); settings();
+  const view = child("DeviceSettings", settings); view(); await settle();
   return view;
 }
 
@@ -374,22 +378,22 @@ test("More menu supports keyboard navigation, Escape and outside dismissal", asy
   const trigger = more();
   const events = [], listeners = {};
   trigger.props.ref.current = { focus() { events.push('trigger'); }, contains: () => false };
-  const entries = [0,1,2].map(i => ({ focus() { events.push(i); } }));
-  const panel = { children: entries, firstElementChild: entries[0], lastElementChild: entries[2], contains: el => entries.includes(el),
+  const entries = [0,1,2,3].map(i => ({ focus() { events.push(i); } }));
+  const panel = { children: entries, firstElementChild: entries[0], lastElementChild: entries[3], contains: el => entries.includes(el),
     ownerDocument: { addEventListener(type, cb) { listeners[type]=cb; }, removeEventListener() {} } };
   const key = (key,target) => ({key,target,currentTarget:panel,preventDefault(){},stopPropagation(){}});
   trigger.props.onKeyDown(key('ArrowUp'));
   const menu = () => nodes(render()).find(n=>n.props.role==='menu');
   const opened = menu();
-  assert.deepEqual(nodes(opened).filter(n=>n.props.role==='menuitem').map(n=>n.props['aria-label']),['pair','sharePermissions','networkTitle']);
+  assert.deepEqual(nodes(opened).filter(n=>n.props.role==='menuitem').map(n=>n.props['aria-label']),['pair','sharePermissions','networkTitle','teamSettingsTitle']);
   // The fake renderer does not mount DOM nodes. Attach the stub and reopen.
   opened.props.ref.current = panel;
   more().props.onClick();
   more().props.onKeyDown(key('ArrowUp'));
   const nav = menu().props.onKeyDown;
-  nav(key('ArrowDown', entries[2])); nav(key('ArrowUp', entries[0])); nav(key('Home', entries[2])); nav(key('End',entries[0]));
+  nav(key('ArrowDown', entries[3])); nav(key('ArrowUp', entries[0])); nav(key('Home', entries[2])); nav(key('End',entries[0]));
   listeners.keydown(key('Escape'));
-  assert.deepEqual(events,[2,0,2,0,2,'trigger']);
+  assert.deepEqual(events,[3,0,3,0,3,'trigger']);
   assert.equal(menu(),undefined);
   more().props.onClick(); assert.ok(menu());
   listeners.pointerdown({target:entries[1]}); assert.ok(menu());
@@ -401,7 +405,8 @@ test('local policy saves only on submit, and the device grant editor explains th
   const {render, child, requests, responses} = fixture;
   findByAriaLabel(render(), 'more').props.onClick();
   findByAriaLabel(render(), 'sharePermissions').props.onClick();
-  const share = child('SharePermissions'); share(); await settle();
+  const settings = child('RoomsSettings'); settings();
+  const share = child('SharePermissions', settings); share(); await settle();
   const edit = child('LocalPermissions', share); edit(); await settle();
   assert.deepEqual(requests.find(r=>r.endpoint==='localPolicy'),{path:'/api/dsh-chat',endpoint:'localPolicy',args:{}});
   const radios = () => nodes(edit()).filter(n=>n.props.type==='radio');
@@ -417,7 +422,8 @@ test('local policy saves only on submit, and the device grant editor explains th
   responses.workspaceGrants=[{hostId:'mac',workspaceId:'w',access:'send'}];
   findByAriaLabel(render(), 'more').props.onClick();
   findByAriaLabel(render(), 'sharePermissions').props.onClick();
-  const again = child('SharePermissions'); again(); await settle();
+  const settings2 = child('RoomsSettings'); settings2();
+  const again = child('SharePermissions', settings2); again(); await settle();
   nodes(again()).find(n => n.type === "button" && n.children.includes("Local")).props.onClick();
   assert.equal(nodes(again()).find(n=>n.type==='select').props.value,'send');
   assert.ok(!requests.some(r=>r.endpoint==='setWorkspaceGrant'));
@@ -445,27 +451,28 @@ test("native dialogs preserve the active direct thread, restore focus and do not
   const events = [];
   const trigger = { isConnected: true, focus: () => events.push("focus") };
   const currentDialog = () => nodes(render()).find(n => n.type === "dialog");
-  for (const title of ["pair", "networkTitle", "sharePermissions", "profileTitle"]) {
-    if (["pair", "networkTitle", "sharePermissions"].includes(title)) {
-      const more = findByAriaLabel(render(),"more");
+  const sections = [["pair", "DeviceSettings"], ["networkTitle", "NetworkSettings"], ["sharePermissions", "SharePermissions"], ["profile", "LocalProfile"]];
+  for (const [triggerName, component] of sections) {
+    if (triggerName === "profile") {
+      nodes(render()).find(n => n.type.name === "ProfileButton").props.onClick({ currentTarget: trigger });
+    } else {
+      const more = findByAriaLabel(render(), "more");
       more.props.ref.current = trigger;
       more.props.onClick();
+      findByAriaLabel(render(), triggerName).props.onClick({ currentTarget: trigger });
     }
-    const button = title === "profileTitle" ? nodes(render()).find(n => n.type.name === "ProfileButton")
-      : findByAriaLabel(render(), title);
-    button.props.onClick({ currentTarget: button.props.role === "menuitem" ? {isConnected:false} : trigger });
     const dialog = currentDialog();
-    assert.equal(findByAriaLabel(render(),"more").props["aria-expanded"],false);
-    assert.equal(dialog.props["aria-label"], title);
+    assert.equal(findByAriaLabel(render(), "more").props["aria-expanded"], false);
+    assert.equal(dialog.props["aria-label"], "settingsTitle");
     assert.equal(dialog.props.ref.current.open, true);
     assert.equal(thread().type, original.type);
     assert.equal(thread().props.key, original.props.key);
-    const component = ({profileTitle:"LocalProfile", networkTitle:"NetworkSettings",sharePermissions:"SharePermissions"})[title] ?? "DeviceSettings";
-    assert.ok(nodes(dialog).some(n => n.type.name === component));
+    const settings = child("RoomsSettings"); settings();
+    assert.ok(nodes(settings()).some(n => n.type.name === component), component + " is the preselected section");
+    assert.equal(nodes(settings()).filter(n => n.props.className === "dshChatSettingsNavItem" && n.props["aria-current"] === "true").length, 1);
     dialog.props.onClick({ target: {}, currentTarget: dialog });
     assert.ok(currentDialog(), "clicking content keeps dialog open");
-    if (button.props.role === "menuitem") findByAriaLabel(dialog, "closeDialog").props.onClick();
-    if (title === "profileTitle") dialog.props.onClick({ target: dialog, currentTarget: dialog });
+    findByAriaLabel(settings(), "closeDialog").props.onClick();
     assert.equal(currentDialog(), undefined);
     assert.equal(dialog.props.ref.current.open, false);
     assert.equal(thread().props.key, original.props.key);
@@ -480,7 +487,8 @@ test("network settings require explicit save and stay independent from pairing a
   responses.endpoints.endpoints[0].routes = [{ kind:"iroh",active:true }];
   findByAriaLabel(render(), "more").props.onClick();
   findByAriaLabel(render(), "networkTitle").props.onClick();
-  const network = child("NetworkSettings"); network(); await settle();
+  const settings = child("RoomsSettings"); settings();
+  const network = child("NetworkSettings", settings); network(); await settle();
   const toggle = key => findByAriaLabel(network(), key).props;
   assert.ok(nodes(network()).some(n=>n.children.includes("irohSelected: 1")));
   assert.ok(nodes(network()).some(n=>n.children.includes("relayMode: default")));
@@ -504,7 +512,7 @@ test("network settings require explicit save and stay independent from pairing a
   assert.ok(nodes(network()).some(n => n.children.includes("Tailscale · [fd7a:115c:a1e0::3]:9229")));
   assert.equal(button(network, "saveRoutes").props.disabled, true);
   assert.ok(!requests.some(r=>["pairCode","ticket","trust"].includes(r.endpoint)));
-  findByAriaLabel(render(),"closeDialog").props.onClick();
+  findByAriaLabel(settings(),"closeDialog").props.onClick();
   const pair = await openDevice(fixture);
   assert.equal(nodes(pair()).find(n=>n.type==="textarea" && n.props.readOnly).props.value,"renewed");
   assert.equal(findByAriaLabel(pair(),"lan"), undefined);
@@ -554,13 +562,14 @@ test("adding a Tailscale route to a paired device pins its key and never request
   responses.routes = { lan: true, bonjour: true, local: [], discovered: [{ hostId: "a".repeat(64), address: "10.0.0.2", port: 8080 }] };
   findByAriaLabel(fixture.render(), "more").props.onClick();
   findByAriaLabel(fixture.render(), "sharePermissions").props.onClick();
-  const share = fixture.child("SharePermissions"); share(); await settle();
+  const settings = fixture.child("RoomsSettings"); settings();
+  const share = fixture.child("SharePermissions", settings); share(); await settle();
   assert.ok(!nodes(share()).some(n => n.type.name === "DeviceSettings"), 'machine settings load only when the machine is picked');
   nodes(share()).find(n => n.type === "button" && n.children.includes("bbbbbbbbbbbb")).props.onClick();
-  const settings = fixture.child("DeviceSettings", share); settings(); await settle();
-  const rows = nodes(settings()).filter(n => n.type === "li");
+  const deviceSettings = fixture.child("DeviceSettings", share); deviceSettings(); await settle();
+  const rows = nodes(deviceSettings()).filter(n => n.type === "li");
   assert.deepEqual(rows.map(n => n.children[0]), ["lan · activeRoute · 2 ms", "Iroh · inactiveRoute"]);
-  const direct = child("DirectPair", settings);
+  const direct = child("DirectPair", deviceSettings);
   const input = label => findByAriaLabel(direct(), label).props;
   assert.ok(nodes(direct()).some(n => n.children.includes("noneFound")));
   assert.equal(input("peerKey").value, hostId);
@@ -599,8 +608,8 @@ test("Room creation keeps the old request by default and sends distributed only 
 function roomSettings(child) {
   const chat = child("RoomChat");
   findByAriaLabel(chat(), "roomSettings").props.onClick();
-  const dialog = child("RoomSettingsDialog", chat); dialog();
-  return child("RoomConfig", dialog);
+  const settings = child("RoomsSettings"); settings();
+  return child("RoomConfig", settings);
 }
 
 test("only locally hosted rooms without remote members can be upgraded explicitly", async t => {
@@ -747,7 +756,8 @@ test('group avatar is stable across renames and profile edits only send local fi
   assert.equal(nodes(rows[2]).find(n=>n.type==='bdi').children[0],'Mini');
   assert.equal(nodes(rows[3]).find(n=>n.type==='bdi').children[0],'unknownOrigin');
   nodes(render()).find(n=>n.type.name==='ProfileButton').props.onClick({currentTarget:{focus(){}}});
-  const edit=child('LocalProfile');edit();await settle();
+  const settings=child('RoomsSettings');settings();
+  const edit=child('LocalProfile',settings);edit();await settle();
   findByAriaLabel(edit(),'profileAvatar 12').props.onClick();
   assert.equal(findByAriaLabel(edit(),'avatarShuffle · SuperAgent'),undefined);
   assert.ok(!nodes(edit()).some(n=>n.props['aria-label']?.startsWith('SuperAgent ')));
@@ -839,7 +849,8 @@ test('share permissions: the sidebar lists projects and machines; a project show
   const { render, child, requests, responses } = await harness(t);
   findByAriaLabel(render(), 'more').props.onClick();
   findByAriaLabel(render(), 'sharePermissions').props.onClick();
-  const share = child('SharePermissions'); share(); await settle();
+  const settings = child('RoomsSettings'); settings();
+  const share = child('SharePermissions', settings); share(); await settle();
   const nav = () => nodes(share()).find(n => n.props.className === 'dshChatShareNav');
   const buttons = () => nodes(nav()).filter(n => n.type === 'button');
   assert.deepEqual(buttons().map(n => n.children[0]), ['localCap', 'Local', 'Mini', 'cold']);
@@ -891,4 +902,21 @@ test('the overview tab shows participating machines, recent work and memory docu
   assert.ok(nodes(overview()).some(n => n.props.title === 'Review'), 'recent tasks are listed');
   assert.ok(nodes(overview()).some(n => n.children.includes('AGENTS.md')), 'memory documents are listed');
   assert.ok(requests.some(r => r.endpoint === 'teamMemoryFiles' && r.args.roomId === 'one'));
+});
+
+test('the settings dialog switches sections in place through its sidebar', async t => {
+  const { render, child } = await harness(t);
+  findByAriaLabel(render(), 'more').props.onClick();
+  findByAriaLabel(render(), 'teamSettingsTitle').props.onClick();
+  const first = child('RoomsSettings'); first(); await settle();
+  const nav = () => nodes(first()).filter(n => n.props.className === 'dshChatSettingsNavItem');
+  assert.deepEqual(nav().map(n => n.children[0]), ['profileTitle', 'sharePermissions', 'pair', 'networkTitle', 'teamSettingsTitle', 'roomSettings']);
+  assert.ok(nodes(first()).some(n => n.type.name === 'TeamSettingsCard'));
+  nav()[3].props.onClick();
+  const second = child('RoomsSettings'); second(); await settle();
+  assert.ok(nodes(second()).some(n => n.type.name === 'NetworkSettings'), 'the same dialog swaps its section content');
+  assert.equal(nodes(render()).filter(n => n.type === 'dialog').length, 1);
+  const current = nodes(second()).filter(n => n.props.className === 'dshChatSettingsNavItem' && n.props['aria-current'] === 'true');
+  assert.equal(current.length, 1);
+  assert.equal(current[0].children[0], 'networkTitle');
 });

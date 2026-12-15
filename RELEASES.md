@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.63 · 2026-12-15
+
+One ChatRooms settings dialog (824×800 fixed, 212px section sidebar) replaces the separate profile, pairing, sharing, network and team settings dialogs: More menu items and the room gear open the same dialog with their section preselected (个人资料 / 共享与权限 / 配对 / 网络 / 团队 / 此群). Sections switch in place without resizing; the dialog keeps the active session/draft. Client-only change, no host change.
+
 ## 0.1.0-rc.62 · 2026-12-15
 
 A first 「概览」 tab (owner only) gives the room chat a status card in the right panel, after the DSH session right sidebar: 「机器」 lists each host taking part (StateDot online/idle + how many member sessions it holds), 「近期工作」 lists the last active tasks (title, status, role) plus status counts, Routine count and the TeamAgent's completed turns, and 「文档」 lists files in the room's TeamAgent memory directory. Adds the owner-only `teamMemoryFiles` RPC (name, mtime, size only).
