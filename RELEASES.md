@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.65 · 2026-12-15
+
+The room header always shows the TeamAgent's session chip first, then the other member sessions; before, a TeamAgent that joined late could fall into the overflow menu while earlier members stayed visible.
+
 ## 0.1.0-rc.64 · 2026-12-15
 
 Room settings (此群) gains a Webhook block: it lists the webhooks whose target is a member of this room (via the dsh-webhooks owner route) and lets the owner create one (name, source github/linear/generic, target member, wake/silent) or remove it. The URL and secret are shown once right after creation. Targets use the room-member provider so a re-hosted TeamAgent still wakes; the block hides itself when dsh-webhooks is absent.

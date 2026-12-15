@@ -868,12 +868,14 @@ test('share permissions: the sidebar lists projects and machines; a project show
 
 
 test('the room header lists member session chips with avatars; the rest fold into the overflow menu with Add member', async t => {
-  const { child, members, opened } = await harness(t);
+  const { child, members, opened, responses } = await harness(t);
   members.push({ kind: 'session', sessionId: 'third', alias: 'Third' }, { kind: 'session', sessionId: 'fourth', alias: 'Fourth' });
-  const chat = child('RoomChat'); chat();
+  responses.teamRoles = { roles: [], revision: 1, manager: { name: 'One', runtime: 'fourth' } };
+  const chat = child('RoomChat'); chat(); await settle();
   const header = () => nodes(chat()).find(n => n.props.className === 'dshChatRoomHead');
   const chips = () => nodes(header()).filter(n => n.props.className === 'dshChatMemberChip');
   assert.equal(chips().length, 3, 'only the first three members are chips');
+  assert.ok(nodes(chips()[0]).some(n => n.children.includes('TeamAgent')), 'the TeamAgent chip comes first even when it joined last');
   assert.ok(chips().every(c => nodes(c).some(n => n.props.className === 'dshChatAvatar')), 'chips carry avatars');
   assert.equal(nodes(header()).find(n => n.type === 'h2').children[0], 'One');
   const more = findByAriaLabel(header(), 'moreMembers');
@@ -883,7 +885,7 @@ test('the room header lists member session chips with avatars; the rest fold int
   assert.ok(menu());
   const items = () => nodes(menu()).filter(n => n.props.role === 'menuitem');
   assert.equal(items().length, 3, 'two hidden members plus Add member');
-  await chips()[0].props.onClick();
+  await chips()[1].props.onClick();
   assert.deepEqual(opened, ['same'], 'a chip opens the real session');
   await items()[0].props.onClick();
   assert.equal(findByAriaLabel(header(), 'moreMembers').props['aria-expanded'], false, 'choosing an item closes the menu');
