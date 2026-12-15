@@ -1,12 +1,14 @@
 # Releases
 
-## 0.1.0-rc.48 · 2026-12-15
-
-Give the two manager presets their limited tool set. TeamAgent now has agent-instructions, time-context, bash (pwsh on Windows), tool-fs and tool-fs-search; SuperAgent has agent-instructions, time-context and tool-fs only. The tool list stays closed: no web, schedule, subagent or host-tool access.
+## 0.1.0-rc.49 · 2026-12-15
 
 TeamAgent and SuperAgent sessions now start in their own memory directories (`teamAgentsDir`, default `$DSH_HOME/team-agents`; TeamAgent under `team-agents/<roomId>`, SuperAgent under `super-agent`). A starter `AGENTS.md` is written once if absent, sessions are created with `cwd` instead of joining a user workspace, and an initial title is set (`TeamAgent - <room>` / `SuperAgent`). Re-creating a manager session reuses the same directory.
 
 Sharing permissions are approved per project (workspace): `workspaceGrants` / `setWorkspaceGrant` replace the per-session grant endpoints. The peer wire policy and direct access stay per-session; a grant expands to the live shareable sessions of the granted project, and manager presets stay private. Old stored `sessionGrants` migrate once to their workspace on load. The new「共享与权限」settings page holds local limits plus, per paired device, a per-project access choice (不共享 / 只读 / 读取并发消息); the device gear no longer carries grants.
+
+## 0.1.0-rc.48 · 2026-12-15 (published)
+
+Give the two manager presets their limited tool set. TeamAgent now has agent-instructions, time-context, bash (pwsh on Windows), tool-fs and tool-fs-search; SuperAgent has agent-instructions, time-context and tool-fs only. The tool list stays closed: no web, schedule, subagent or host-tool access.
 
 ## 0.1.0-rc.47 · 2026-12-15 (published)
 
