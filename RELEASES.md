@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.50 · 2026-12-15
+
+A new room now comes with its TeamAgent: room creation through the chat RPC creates the team record (named after the room) and starts a TeamAgent session in its memory directory, without a model call. A new Team settings section lists the `teamAgentsDir` root and each TeamAgent/SuperAgent directory (owner-only `teamSettings` endpoint; read-only for now).
+
 ## 0.1.0-rc.49 · 2026-12-15
 
 TeamAgent and SuperAgent sessions now start in their own memory directories (`teamAgentsDir`, default `$DSH_HOME/team-agents`; TeamAgent under `team-agents/<roomId>`, SuperAgent under `super-agent`). A starter `AGENTS.md` is written once if absent, sessions are created with `cwd` instead of joining a user workspace, and an initial title is set (`TeamAgent - <room>` / `SuperAgent`). Re-creating a manager session reuses the same directory.

@@ -18,13 +18,13 @@ test("client contributes a left-rail rooms panel instead of hijacking a session"
   assert.equal(plugin.inject.includes("uiWorkspace"), true, "the panel needs the native navigator to open bound sessions");
   const registrations = [];
   const disposed = [];
-  let cleanup;
+  const cleanups = [];
   plugin.apply({
     connection: {},
     locale: { register: () => () => {}, bind: () => (key) => key },
     sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
     workspaces: { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } },
-    effect: (callback) => { cleanup = callback(); },
+    effect: (callback) => { cleanups.push(callback()); },
     slots: {
       inject(name, mount) { mount(); return () => disposed.push(name); },
       register(options, component) { registrations.push({ options, component }); }
@@ -35,8 +35,8 @@ test("client contributes a left-rail rooms panel instead of hijacking a session"
   assert.equal(rail.options.id, "dsh-chat-rooms");
   assert.equal(page.options.key, "dsh-chat-rooms", "the rail icon and its page share one identity");
   assert.equal(registrations.some(({ options }) => options.name.startsWith("conversation.")), false);
-  cleanup();
-  assert.deepEqual(disposed, ["sidebar.panellist", "main"]);
+  for (const run of cleanups.reverse()) if (typeof run === "function") run();
+  assert.deepEqual([...disposed].sort(), ["main", "settings.section", "sidebar.panellist"]);
 });
 
 test("rooms UI stays on DSH theme tokens", async () => {

@@ -277,3 +277,41 @@ test('TeamAgent and SuperAgent start in their own memory directories, titled and
     } finally { await store.close(); }
   });
 });
+
+test('a new room comes with its TeamAgent and teamSettings lists the manager directories', async () => {
+  const root = await temp();
+  await host(root, async ctx => {
+    let route;
+    const agents = new Map(), created = [], titles = [];
+    await ctx.plugin(c => {
+      c.provide('connection', { fetch: { register(r) { if (r.path === '/api/dsh-chat') route = r; return () => {}; } } });
+      c.provide('tools', { register() {} });
+      c.provide('sessions', { flush: async () => {} });
+      c.provide('sessionTitle', { rename: (session, title) => { titles.push([session.id, title]); return {}; } });
+      c.provide('dshBridge', { status: async () => ({ state: 'idle' }) });
+      c.provide('sessionController', { create: async request => {
+        created.push(request);
+        const id = 'm' + created.length;
+        agents.set(id, { session: { id, header: { id, agentPreset: request.agentPreset, isSeeded: false } }, agentPreset: request.agentPreset });
+        return { sessionId: id };
+      } });
+      c.provide('agents', { get: id => agents.get(id) });
+      c.provide('agentPresets', { presetForSession: session => session.header.agentPreset });
+    });
+    ctx.get('sessionPersistence').list = async () => [...agents.values()].map(agent => agent.session);
+    await ctx.plugin(plugin, { path: join(root, 'chat.json'), teamAgentsDir: join(root, 'agents') });
+    const api = async (endpoint, args) => {
+      const data = await (await route.fetch({ json: async () => ({ endpoint, args }) })).json();
+      assert.equal(data.ok, true, data.error?.message); return data.value;
+    };
+    const room = await api('createRoom', { request: { name: 'Echo' } });
+    assert.equal(created.length, 1);
+    assert.deepEqual(created[0], { agentPreset: 'team-agent', cwd: join(root, 'agents', 'team-agents', room.id) });
+    assert.deepEqual(titles, [['m1', 'TeamAgent - Echo']]);
+    assert.equal((await api('teamState', { roomId: room.id })).runtime, 'm1');
+    const settings = await api('teamSettings');
+    assert.equal(settings.root, join(root, 'agents'));
+    assert.deepEqual(settings.teamAgents.map(agent => agent.dir), [join(root, 'agents', 'team-agents', room.id)]);
+    assert.equal(settings.superAgent.dir, join(root, 'agents', 'super-agent'));
+  });
+});
