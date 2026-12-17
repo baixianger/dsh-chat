@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.69 · 2026-12-17
+
+Rooms now opens its rail with a ChatRooms brand header: the network-node product mark in the theme accent and the ChatRooms wordmark, using the same 46px / 14px 600 header rhythm as AI Dream Factory and the DSH secondary side. The native DSH sidebar and its brand stay unchanged. Client-only change, no host or stored-data change.
+
 ## 0.1.0-rc.68 · 2026-12-15
 
 共享与权限: an expanded project now shows only one row per paired machine with its access select (不共享 / 只读 / 读取并发消息). The session list is gone — permissions are project-level and every session in the project follows the same grant.
