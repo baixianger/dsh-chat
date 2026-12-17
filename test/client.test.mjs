@@ -909,7 +909,7 @@ test('the rooms rail opens with its own brand header, aligned with the DSH shell
   const all = nodes(tree);
   const brand = all.find(node => node.props?.className === 'dshChatRoomsBrand');
   assert.ok(brand, 'the rooms rail has a brand header');
-  assert.equal(textOf(brand).trim(), 'brand', 'the product name comes from the localized brand label');
+  assert.equal(textOf(brand).replace(/\s+/g, ' ').trim(), 'brand HARNESS', 'the product name comes from the localized brand label');
   const mark = nodes(brand).find(node => node.type.name === 'ChatRoomsMark');
   assert.ok(mark, 'the header carries the ChatRooms mark, not a DSH logo');
   assert.ok(nodes(mark.type(mark.props)).some(node => node.type === 'svg' && node.props.className === 'dshChatRoomsBrandMark'));
@@ -917,8 +917,9 @@ test('the rooms rail opens with its own brand header, aligned with the DSH shell
   const newRoomIndex = all.findIndex(node => node.type === 'button' && node.children.includes('newRoom'));
   assert.ok(newRoomIndex > brandIndex, 'the header sits above New room, like the DSH sidebar brand row');
   const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
-  assert.equal([...source.matchAll(/"brand":"ChatRooms"/g)].length, 2, 'the product name is present in both dictionaries');
-  assert.match(source, /\.dshChatRoomsBrand \{[^}]*height:46px;[^}]*font-size:14px;[^}]*font-weight:600;/);
+  assert.equal([...source.matchAll(/"brand":"chatrooms"/g)].length, 2, 'the product name is present in both dictionaries');
+  assert.match(source, /\.dshChatRoomsBrand \{[^}]*height:60px;[^}]*font-size:18px;[^}]*font-weight:600;[^}]*letter-spacing:\.04em;/);
+  assert.match(source, /\.dshChatRoomsBrandBadge \{[^}]*background:var\(--dsw-alias-label-primary\);[^}]*font-size:9px;[^}]*font-weight:700;/);
 });
 
 

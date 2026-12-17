@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.70 · 2026-12-17
+
+Refine the ChatRooms brand header to match the DSH header language, not just its dimensions. The network/share glyph is replaced by a solid speech-bubble mark in the primary label color; the wordmark is lowercase `chatrooms` with the compact inverted `HARNESS` badge; the row uses DSH's 60px height, 24px mark, and 18px/600 letter-spaced type. Client-only change.
+
 ## 0.1.0-rc.69 · 2026-12-17
 
 Rooms now opens its rail with a ChatRooms brand header: the network-node product mark in the theme accent and the ChatRooms wordmark, using the same 46px / 14px 600 header rhythm as AI Dream Factory and the DSH secondary side. The native DSH sidebar and its brand stay unchanged. Client-only change, no host or stored-data change.
