@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.71 · 2026-12-18
+
+Settings information architecture pass after auditing every ChatRooms field. The settings dialog now follows the DSH settings shell: title at top left, close action at top right, icon navigation, no vertical divider, DSH active-row treatment, native card/group/row spacing and type. Sharing & permissions now contains only consent (local limits and per-project device access); paired machine settings moved into Pair device under "Paired machines". The duplicate Team section is removed from both the ChatRooms dialog and DSH Settings; the TeamAgent root directory is editable in Profile and persists in rooms.json. The root is intentionally locked once any TeamAgent exists so live session cwd and authoritative transcripts are never split. Added regression coverage for the layout contracts, machine move, editable root, persistence, and validation.
+
 ## 0.1.0-rc.70 · 2026-12-17
 
 Refine the ChatRooms brand header to match the DSH header language, not just its dimensions. The network/share glyph is replaced by a solid speech-bubble mark in the primary label color; the wordmark is lowercase `chatrooms` with the compact inverted `HARNESS` badge; the row uses DSH's 60px height, 24px mark, and 18px/600 letter-spaced type. Client-only change.

@@ -460,3 +460,23 @@ test("the host deletes its room; the guest drops its cache on notice and the TTL
   assert.ok(guest.audit().some(entry => entry.kind === "cache-removed" && entry.reason === "ttl" && entry.roomId === second.id));
   await host.close(); await guest.close();
 });
+
+test("the TeamAgent root directory can be changed before any TeamAgent exists and persists", async () => {
+  const root = await mkdtemp(join(tmpdir(), "dsh-chat-team-root-"));
+  const path = join(root, "rooms.json");
+  const initial = join(root, "agents");
+  const next = join(root, "knowledge", "team-agents");
+  const first = new DshChatService({}, { path, teamAgentsDir: initial });
+  try {
+    await first.ready;
+    assert.equal(await first.setTeamAgentsDir({ teamAgentsDir: next }), next);
+    assert.equal(first.agentsRoot, next);
+    assert.equal((await stat(next)).isDirectory(), true);
+    await assert.rejects(() => first.setTeamAgentsDir({ teamAgentsDir: "relative/path" }), /absolute path/);
+  } finally { await first.close(); }
+  const reopened = new DshChatService({}, { path, teamAgentsDir: initial });
+  try {
+    await reopened.ready;
+    assert.equal(reopened.agentsRoot, next);
+  } finally { await reopened.close(); }
+});
