@@ -35,11 +35,19 @@ summary: ChatRooms 设置审计结论：Profile 管本机身份与目录，共�
 
 ## TeamAgent 根目录
 
+- 默认根目录是 `$DSH_HOME/team-agents`（未指定 `DSH_HOME` 时为 `~/.dsh/team-agents`）。第一次加载 ChatRooms 就创建该目录（0700），安装后即可直接创建 TeamAgent，不需要先手填路径；Profile → TeamAgent directory 可改到别的绝对路径，保存时会创建新目录；已有任何 TeamAgent 后根目录锁定。
 - 字段为 `teamAgentsDir`，配置默认值不变，可在 Chatrooms Settings → Profile → TeamAgent directory 修改。
 - 保存接受绝对路径和 `~/` 展开；相对路径、空值和文件系统根目录被拒绝。
 - 覆盖值写入现有 `rooms.json` 的 `teamAgentsDir`，重启后仍是有效值；内存里的 `DshChatService.agentsRoot` 和 `TeamState` 同时读取新值，新 TeamAgent 的会话 cwd 与 transcript 随新根目录。
 - **存在任何 TeamAgent 时锁定根目录**（已有记录即使运行中也会在 Team settings 列出）。已有会话的 cwd 和权威 `messages.jsonl` 按旧根目录硬编码在会话/磁盘上，运行中移动目录会割裂历史，所以不允许，不伪装成成功。要先换目录，需要先完成已有 Team 的删除/归档再进行。
 - 原先 DSH 原生设置页的只读 `Team` 分区和 ChatRooms 的 Team 导航、更多菜单入口已经移除；不会出现两个地方一份只读信息。
+
+## 目录选择按钮（复用 DSH Directory Flow）
+
+- TeamAgent 根目录输入框内的文件夹图标（`aria-label` = Choose directory）调用 DSH 的共享 Factory `directory.browser`，与「Add workspace」用的是同一个目录选择流程；不自己实现文件浏览器，也不直接调用只在 native 后端可用的 `uiWorkspace.pickDirectory()`。
+- DSH 的 `dsh-host-directory-picker-auto` 在 Host 启动时决定宿主形态：本机可用的显示会话走 `native`（操作系统目录对话框；macOS 是 NSOpenPanel）；远端发布、SSH 启动或无显示器走 `browse`（Web 的 Select Workspace Directory 对话框，经 Host 的 `listDirectory/createDirectory` 读真实文件系统）。这个选择是 host 级，不是每个浏览器单独判断——与 Workspace 添加完全一致。
+- ChatRooms 的设置本身是一个原生顶层 `<dialog>.showModal()`，而 DSH 的目录选择器是普通 modal 层。因此在目录选择器打开时，设置会暂时 `dialog.close()`（React state 和表单内容保留、组件不卸载），选择完成、取消或报错后再 `showModal()` 回来；否则文件夹对话框会被压在顶层层下面看不到。
+- 选中目录只回填 Root directory 输入框并把 Save 激活，不直接保存；取消保留原路径，chooser 报错显示在字段下方。根目录锁定后输入框、目录按钮和 Save 都禁用。
 
 ## DSH 设置外壳约定
 

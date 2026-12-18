@@ -94,7 +94,7 @@ function nodes(tree) {
 
 async function harness(t, overrides = {}) {
   let react = fakeReact(), plugin, page;
-  const requests = [], original = globalThis.fetch, opened=[], archivedSessionIds=[];
+  const requests = [], original = globalThis.fetch, opened=[], archivedSessionIds=[], directoryPickerCalls = [];
   const shortcutCommands = [];
   const members = [
     { kind: "session", sessionId: "same", alias: "Alice", state: "idle" },
@@ -116,20 +116,26 @@ async function harness(t, overrides = {}) {
     const body = JSON.parse(init.body); requests.push({ path, ...body });
     return { ok: true, json: async () => ({ ok: true, value: responses[body.endpoint] }) };
   };
+  const renderFactorySlot = (name, props) => {
+    if (name !== 'directory.browser') return null;
+    directoryPickerCalls.push(props);
+    return props.open ? { type: 'directoryBrowser', props, children: [] } : null;
+  };
   plugin.apply({ uiWorkspace:{openSession:id=>opened.push(id)}, locale: { register() {}, bind: () => key => key }, sessions: { list: { getSnapshot: () => ({ byId: { same: { id: "same", title: "Alice" } } }) } },
     shortcuts: { register(command) { shortcutCommands.push(command); return () => {}; }, catalog: { getSnapshot: () => [{ id: 'chatrooms.search', keys: ['⌘ K'] }] } },
     workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: "w", title: "Local", sessionIds: ["same"] }], archivedSessionIds }) } },
-    effect: fn => fn(), slots: { inject: (_, fn) => fn(), register: (options, component) => { if (options.name === "main") page = component; } } });
+    effect: fn => fn(), slots: { inject: (_, fn) => fn(), factory: name => name === 'directory.browser' ? {} : undefined,
+      register: (options, component) => { if (options.name === "main") page = component; } } });
   const mount = (component, props) => {
     const instance = fakeReact(); let view;
     t.after(() => view?.unmount());
     return () => { react = instance; view = instance.render(component, props); return view.tree; };
   };
   t.after(() => { globalThis.fetch = original; });
-  const render = mount(page, {});
+  const render = mount(page, { renderFactorySlot });
   render(); await new Promise(resolve => setImmediate(resolve));
   const child = (name, parent = render) => { const el = nodes(parent()).find(n => n.type.name === name); assert.ok(el, name); return mount(el.type, el.props); };
-  return { render, child, requests, responses, members, opened, archivedSessionIds, shortcutCommands };
+  return { render, child, requests, responses, members, opened, archivedSessionIds, shortcutCommands, directoryPickerCalls };
 }
 
 test('group rail opens matching native and remote sessions without same-id fallback or eager history',async t=>{
@@ -1020,7 +1026,43 @@ test('the Profile section owns the editable TeamAgent root and locks it once a T
   responses.teamSettings = { root: '/srv/new-team-agents', teamAgents: [{ roomId: 'one', name: 'One', dir: '/srv/new-team-agents/one' }] };
   const locked = child('TeamSettingsCard', settings); locked(); await settle();
   assert.equal(findByAriaLabel(locked(), 'teamAgentsRoot').props.disabled, true);
+  assert.equal(findByAriaLabel(locked(), 'chooseDirectory').props.disabled, true);
   assert.ok(nodes(locked()).some(n => n.children.includes('teamAgentsRootLocked')));
+});
+
+test('TeamAgent root uses the adaptive DSH directory picker and only saves after a pick', async t => {
+  const { render, child, requests, responses, directoryPickerCalls } = await harness(t);
+  responses.teamSettings = { root: '/srv/team-agents', teamAgents: [] };
+  responses.setTeamAgentsDir = { root: '/srv/picked/root', teamAgents: [] };
+  nodes(render()).find(n => n.type.name === 'ProfileButton').props.onClick({ currentTarget: { focus() {} } });
+  const settings = child('RoomsSettings'); settings();
+  const team = child('TeamSettingsCard', settings); team(); await settle();
+  const choose = () => findByAriaLabel(team(), 'chooseDirectory');
+  assert.ok(choose());
+  assert.equal(choose().props.disabled, false);
+  choose().props.onClick();
+  render();
+  const settingsDialog = () => nodes(render()).find(n => n.type === 'dialog' && String(n.props.className).includes('dshChatSettingsDialog'));
+  assert.equal(settingsDialog().props.ref.current.open, false, 'the settings dialog yields the top layer to the picker');
+  const flow = () => nodes(team()).find(n => n.type === 'directoryBrowser');
+  assert.ok(flow(), 'the reused DSH directory.browser Factory is rendered');
+  assert.equal(flow().props.open, true);
+  assert.equal(directoryPickerCalls.at(-1).open, true);
+  flow().props.onPicked('/srv/picked/root');
+  render();
+  assert.equal(settingsDialog().props.ref.current.open, true, 'the settings dialog returns after picking');
+  assert.equal(flow(), undefined);
+  assert.equal(findByAriaLabel(team(), 'teamAgentsRoot').props.value, '/srv/picked/root');
+  assert.equal(button(team, 'profileSave').props.disabled, false);
+  assert.ok(!requests.some(r => r.endpoint === 'setTeamAgentsDir'), 'picking only fills the field');
+  await nodes(team()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(requests.find(r => r.endpoint === 'setTeamAgentsDir').args, { teamAgentsDir: '/srv/picked/root' });
+  choose().props.onClick();
+  assert.equal(flow()?.props.open, true);
+  flow().props.onCancel();
+  assert.equal(flow(), undefined);
+  assert.equal(findByAriaLabel(team(), 'teamAgentsRoot').props.value, '/srv/picked/root');
 });
 
 test('an empty ChatRooms page shows the visual welcome instead of repeating a no-rooms label', async t => {

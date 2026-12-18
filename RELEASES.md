@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.77 · 2026-12-18
+
+TeamAgent root directory now has a folder-picker button that reuses DSH's own adaptive `directory.browser` Factory (same path as Add workspace: native OS chooser on local hosts, in-app directory dialog for remote/browse hosts). The settings dialog temporarily leaves the top layer while the picker is open and reopens with its state intact. Fresh installs create the default root (`$DSH_HOME/team-agents`, 0700) before any TeamAgent exists; a picked path fills the input and enables Save.
+
 ## 0.1.0-rc.76 · 2026-12-18
 
 Refined the rc.75 save interaction: text/name forms keep an explicit Save button again (Profile, Device name, TeamAgent directory). Save is disabled until the value is dirty, becomes Saved in place after success, and turns back into Save as soon as the field changes again. Removed the separate Saved paragraph for these forms so the card height does not change. Discrete local-permission and network-route controls keep autosave, with a fixed-height status slot; the pairing-code Copy icon is unchanged.

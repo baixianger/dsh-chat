@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -81,6 +81,17 @@ test('device name is one shared value for Profile, machine list, and new message
   t.after(() => restarted.close());
   restarted.attachWeave(); await restarted.ready;
   assert.equal((await restarted.humanProfile()).deviceName, 'Renamed', 'an explicit Weave name wins when reconciling old state on restart');
+});
+
+test('a fresh ChatRooms install has a usable default TeamAgent root directory', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'dsh-team-root-'));
+  const root = join(folder, 'team-agents');
+  const chat = new DshChatService({}, { path: join(folder, 'rooms.json'), teamAgentsDir: root });
+  t.after(() => chat.close());
+  await chat.ready;
+  const info = await stat(root);
+  assert.equal(info.isDirectory(), true);
+  assert.equal(info.mode & 0o777, 0o700);
 });
 
 test('avatar preferences persist by identity, not display name or runtime, without changing human snapshots',async t=>{
