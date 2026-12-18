@@ -89,7 +89,7 @@ function nodes(tree) {
   return [tree, ...nodes(tree.children)];
 }
 
-async function harness(t) {
+async function harness(t, overrides = {}) {
   let react = fakeReact(), plugin, page;
   const requests = [], original = globalThis.fetch, opened=[], archivedSessionIds=[];
   const members = [
@@ -105,6 +105,7 @@ async function harness(t) {
     remoteHistory: { canSend: true, messages: [{ role: "user", text: "hello" }, { role: "assistant", text: "response" }] },
     pairCode: { code: "fixture", hostId: "1".repeat(64) }, routes: { lan: false, tailscale: false, bonjour: false, local: [], discovered: [] }, workspaceGrants: [], setWorkspaceGrant: []
   };
+  Object.assign(responses, overrides);
   globalThis.window = { __ModuleLoader__: { load(entry) { plugin = entry.factory(requireClient(new Proxy({}, { get: (_, key) => react[key] }))); } } };
   try { await import(`../lib/client.js?fixture=${Math.random()}`); } finally { delete globalThis.window; }
   globalThis.fetch = async (path, init) => {
@@ -352,14 +353,14 @@ test("device groups expand directly into workspaces without a gear; More and pro
   const list = nodes(page).find(n => n.props.className === "dshChatRoomsList");
   const groups = nodes(list).filter(n => n.props.className === "dshChatDeviceGroup");
   assert.equal(groups.length, 2);
-  for (const group of groups) {
-    assert.equal(group.children.length, 1, 'no settings button sits next to a device');
-    const [details] = group.children;
-    assert.equal(details.type, "details");
-    const summary = details.children[0];
-    assert.equal(summary.type, "summary");
-    assert.ok(!nodes(summary).some(n => n.type === "button"));
-  }
+  assert.equal(groups[0].children.length, 1, 'no settings button sits next to a device');
+  const [details] = groups[0].children;
+  assert.equal(details.type, "details");
+  const summary = details.children[0];
+  assert.equal(summary.type, "summary");
+  assert.ok(!nodes(summary).some(n => n.type === "button"));
+  assert.equal(groups[1].children[0].type, 'div', 'a device with no shared sessions is a quiet status row, not a dead-end disclosure');
+  assert.equal(textOf(groups[1]).includes('noShared'), false);
   assert.ok(!nodes(list).some(n => String(n.props?.["aria-label"] ?? "").startsWith("deviceSettings")));
   const stateLabels = groups.map(group => nodes(group).find(n => n.props?.role === "img")?.props["aria-label"]);
   assert.deepEqual(stateLabels, ["online", "offline"], 'device state is a StateDot with an aria-label, not text');
@@ -952,7 +953,7 @@ test('the settings dialog switches sections in place through its sidebar', async
   const first = child('RoomsSettings'); first(); await settle();
   const nav = () => nodes(first()).filter(n => n.props.className === 'dshChatSettingsNavItem');
   const navText = () => nav().map(n => textOf(n).trim());
-  assert.deepEqual(navText(), ['profileTitle', 'sharePermissions', 'pair', 'networkTitle', 'roomSettings']);
+  assert.deepEqual(navText(), ['profileTitle', 'sharePermissions', 'pair', 'networkTitle', 'chatRoom']);
   assert.ok(nodes(first()).some(n => n.type.name === 'SharePermissions'));
   nav()[3].props.onClick();
   const second = child('RoomsSettings'); second(); await settle();
@@ -1001,6 +1002,53 @@ test('the Profile section owns the editable TeamAgent root and locks it once a T
   const locked = child('TeamSettingsCard', settings); locked(); await settle();
   assert.equal(findByAriaLabel(locked(), 'teamAgentsRoot').props.disabled, true);
   assert.ok(nodes(locked()).some(n => n.children.includes('teamAgentsRootLocked')));
+});
+
+test('an empty ChatRooms page shows the visual welcome instead of repeating a no-rooms label', async t => {
+  const { render, child, requests } = await harness(t, { listRooms: [] });
+  await settle();
+  const firstWelcome = child('RoomsWelcome'); firstWelcome();
+  assert.ok(firstWelcome(), 'the empty right pane is a welcome surface');
+  assert.equal(nodes(firstWelcome()).filter(n => n.props?.className === 'dshChatWelcomeFace').length, 7, 'a scattered group of portraits anchors the welcome');
+  assert.equal(nodes(firstWelcome()).filter(n => n.props?.className === 'dshChatWelcomeTitle').length, 1);
+  assert.equal(nodes(render()).some(n => n.type === 'p' && n.children.includes('noRooms')), false, 'no redundant No rooms yet copy');
+  nodes(firstWelcome()).find(n => n.type === 'input').props.onChange(field('Studio'));
+  const welcome = child('RoomsWelcome'); welcome();
+  await nodes(welcome()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(requests.find(r => r.endpoint === 'createRoom').args, { request: { name: 'Studio' } });
+  const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
+  assert.match(source, /\.dshChatWelcomeFace \{[^}]*transform:rotate\(var\(--turn\)\)/);
+  assert.doesNotMatch(source, /!rooms\.length && hint\(/);
+});
+
+test('an empty paired-device list offers a direct pair action, not a dead empty label', async t => {
+  const { render } = await harness(t, { endpoints: { endpoints: [] }, remoteSessions: [] });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const list = () => nodes(render()).find(n => n.props?.className === 'dshChatRoomsList');
+  const pairButton = nodes(list()).find(n => n.type === 'button' && textOf(n).trim() === 'pair');
+  assert.ok(pairButton, 'Pair device is reachable where the missing devices would be listed');
+  assert.equal(nodes(list()).some(n => n.children.includes('notPaired')), false);
+  pairButton.props.onClick();
+  assert.equal(nodes(render()).find(n => n.type.name === 'RoomsSettings')?.props.section, 'pair');
+});
+
+test('the reusable Chat Room settings section chooses the room and navigates to it', async t => {
+  const { render, child } = await harness(t, {
+    listRooms: [
+      { id: 'one', name: 'One', members: [] },
+      { id: 'two', name: 'Two', members: [] }
+    ]
+  });
+  const chat = child('RoomChat'); chat();
+  findByAriaLabel(chat(), 'roomSettings').props.onClick();
+  const settings = child('RoomsSettings'); settings();
+  const select = () => findByAriaLabel(settings(), 'chooseRoom');
+  assert.equal(select().props.value, 'one', 'the room-scoped gear pre-selects its room');
+  assert.deepEqual(nodes(select()).filter(n => n.type === 'option').map(n => n.props.value), ['', 'one', 'two']);
+  select().props.onChange({ target: { value: 'two' } });
+  const next = child('RoomsSettings'); next();
+  assert.equal(findByAriaLabel(next(), 'chooseRoom').props.value, 'two');
+  assert.equal(nodes(render()).find(n => n.type.name === 'RoomChat')?.props.room.id, 'two', 'choosing a room navigates behind the modal');
 });
 
 test('room settings list and create this room webhooks', async t => {

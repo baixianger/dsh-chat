@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.72 · 2026-12-18
+
+Empty-state audit and reusable Chat Room settings. Empty rooms no longer repeat "No rooms yet." in the rail; the empty right pane is a centered welcome with seven scattered portraits, a short prompt, and a working room-name input. An empty paired-device list offers a direct Pair device action instead of dead text; a device with no shared sessions or offline is a quiet status row, not a dead-end disclosure. The room settings section is now always labelled Chat Room and contains a room selector; choosing another room navigates the Rooms view to it while the dialog stays open, and the room gear opens this same section with the active room preselected. Room-scoped transient state resets when the selection changes.
+
 ## 0.1.0-rc.71 · 2026-12-18
 
 Settings information architecture pass after auditing every ChatRooms field. The settings dialog now follows the DSH settings shell: title at top left, close action at top right, icon navigation, no vertical divider, DSH active-row treatment, native card/group/row spacing and type. Sharing & permissions now contains only consent (local limits and per-project device access); paired machine settings moved into Pair device under "Paired machines". The duplicate Team section is removed from both the ChatRooms dialog and DSH Settings; the TeamAgent root directory is editable in Profile and persists in rooms.json. The root is intentionally locked once any TeamAgent exists so live session cwd and authoritative transcripts are never split. Added regression coverage for the layout contracts, machine move, editable root, persistence, and validation.

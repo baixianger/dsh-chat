@@ -1,5 +1,5 @@
 ---
-summary: ChatRooms 设置审计结论：Profile 管本机身份与目录，共享与权限只管授权，配对管信任与机器，网络管本机线路，此群管房间；设置壳复刻 DSH，去掉竖线和重复 Team 入口。
+summary: ChatRooms 设置审计结论：Profile 管本机身份与目录，共享与权限只管授权，配对管信任与机器，网络管本机线路，Chat Room 管房间；设置壳复刻 DSH，去掉竖线和重复 Team 入口。
 ---
 
 # ChatRooms 设置的组织与组合
@@ -20,9 +20,18 @@ summary: ChatRooms 设置审计结论：Profile 管本机身份与目录，共�
 | Sharing & permissions | 本机直连上限／邀请开关；每个项目对每台已配对机器的访问级别 | 机器信任、路由、解除配对 |
 | Pair device | 本机名称、本机配对码、接受对方配对码或公钥；已配对机器列表（展开看地址线路、添加线路、解除配对） | 项目授权 |
 | Network & connections | 本机监听线路、Iroh／中继状态、保存本机线路 | 对方机器的路由 |
-| Room settings | 此群成员、Webhook、启用 Team、删除本群 | 本机身份、通用目录 |
+| Chat Room | 下拉选择要配置的聊天室；成员、Webhook、启用 Team、删除该室 | 本机身份、通用目录 |
 
-「配对」里的机器列表现在与「共享与权限」完全分开：共享只引用 `devices` 渲染每项目的访问下拉；机器本身的名称、线路与解除配对只在「配对设备」展开。Room Team 成员仍在「此群」管理；TeamAgent 根目录只在 Profile。
+「配对」里的机器列表现在与「共享与权限」完全分开：共享只引用 `devices` 渲染每项目的访问下拉；机器本身的名称、线路与解除配对只在「配对设备」展开。Room Team 成员仍在 Chat Room 里管理；TeamAgent 根目录只在 Profile。
+
+「Chat Room」是同一份设置的复用入口：只要存在聊天室，这个分区就出现（不以当前是否选中房间为条件）。分区顶部的房间下拉列出所有聊天室，切换时同时把 Rooms 主视图导航到该房间，并让下方的成员、Webhook、Team 与删除设置立即显示该房间。房间里的齿轮也打开同一分区，自动选中当前房间，关闭对话框后回到刚才的房间。房间删除后如果已无聊天室，分区自动回到 Profile，不留下空白内容。
+
+## 空状态审计
+
+- 无聊天室：侧栏不再写「还没有聊天室」，因为 New room 按钮已经在同一栏；右侧不再在左上角放一句「No rooms yet.」，改成居中的欢迎场景（7 张错落倾斜的真人头像、标题、说明，以及一个可直接输入房间名并提交的输入框），提交仍走同一个 `createRoom`，默认创建普通本地房间。
+- 无已配对设备：不显示「尚未配对设备」的死文案，改为一个直接的 `Pair device` 行操作；加载中才显示短暂的状态。
+- 已配对但对方没有共享会话（或离线）：不再渲染可展开后只有一句「没有」的死路 disclosure，改成只读状态行 + StateDot，状态保留在 aria-label/title 里。
+- 保留的错误态（host offline、missing、读取失败）是解释为什么当前目标打不开，不当成普通空状态删除。
 
 ## TeamAgent 根目录
 
@@ -46,4 +55,4 @@ summary: ChatRooms 设置审计结论：Profile 管本机身份与目录，共�
 - `teamAgentsDir`：TeamAgent 记忆目录根，保存在 `rooms.json` 覆盖值；默认仍来自插件 Config。
 - 项目和设备的授权：`workspaceGrants`，只在共享与权限里编辑。
 - 本机路由：Network；单台机器的增量线路：Pair 中对应机器展开。两者共享路由接口，但作用域不同。
-- 房间成员、TeamAgent 绑定、Webhook 与删除：此群（Room settings）。
+- 房间成员、TeamAgent 绑定、Webhook 与删除：Chat Room。
