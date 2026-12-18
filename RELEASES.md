@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.74 · 2026-12-18
+
+Unified the device name and replaced the permanent Rooms search box. Weave `hostName` is now the one device name: Profile "Device name", Pair device's field, paired-machine rows, and new chat message snapshots agree; existing Profile device labels are reconciled once on startup (explicit hostName wins if present, otherwise a custom old label becomes hostName) without rewriting history. The Rooms title row now has a search icon opening a quick-search dialog; DSH's public `ctx.shortcuts` registry registers `chatrooms.search` and supplies its keycap. DSH's native `session.search` owns Mod+K (and DSH Web rejects plain Mod+K defaults), so ChatRooms uses Mod+Shift+K on supported platforms. Search supports room and shared-session matches, arrow keys, Enter, Escape, backdrop close and focus restore. See docs/SEARCH.md.
+
 ## 0.1.0-rc.73 · 2026-12-18
 
 ChatRooms settings now match the native DSH settings layout after a screenshot and computed-style audit. Profile rows use the native 8px row gap, 48px text gutter, 16px vertical padding, 14px/22px titles and 12px/18px descriptions; inputs and buttons use DSH's 36px gray pill control surface. Device and profile forms are split into native card rows instead of one padded form box, the Profile has a proper group label, nav labels fit instead of truncating in English, and the vertical divider remains gone. Evidence screenshots: internal/evidence/ui-audit-dsh-settings.png and ui-audit-local-profile-v2.png.

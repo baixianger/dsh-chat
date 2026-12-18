@@ -16,9 +16,9 @@ summary: ChatRooms 设置审计结论：Profile 管本机身份与目录，共�
 
 | 分区 | 只负责 | 不放什么 |
 | --- | --- | --- |
-| Profile | 显示名、消息里的设备标签、头像，以及 TeamAgent 根目录 | 授权、网络 |
+| Profile | 显示名、设备名称、头像，以及 TeamAgent 根目录 | 授权、网络 |
 | Sharing & permissions | 本机直连上限／邀请开关；每个项目对每台已配对机器的访问级别 | 机器信任、路由、解除配对 |
-| Pair device | 本机名称、本机配对码、接受对方配对码或公钥；已配对机器列表（展开看地址线路、添加线路、解除配对） | 项目授权 |
+| Pair device | 设备名称、本机配对码、接受对方配对码或公钥；已配对机器列表（展开看地址线路、添加线路、解除配对） | 项目授权 |
 | Network & connections | 本机监听线路、Iroh／中继状态、保存本机线路 | 对方机器的路由 |
 | Chat Room | 下拉选择要配置的聊天室；成员、Webhook、启用 Team、删除该室 | 本机身份、通用目录 |
 
@@ -51,9 +51,10 @@ summary: ChatRooms 设置审计结论：Profile 管本机身份与目录，共�
 
 ## 设置字段盘点
 
-- `humanProfile`（头像、`name`、`deviceName`）：本机在之后发送的群消息里显示的资料，保存在 `rooms.json`；不参与授权。
-- Weave `hostName`：配对设备看到的本机名称，保存在 Weave 的 `hostName.json`；与上者的「消息里的设备标签」分开，不跨用途复制。
+- **设备名称只有一个值**：Weave `hostName`（保存在 Weave 的 `hostName.json`）是规范来源。Profile 的「Device name」、Pair device 的「Device name」、机器列表、配对握手，以及新聊天消息的 `human.deviceName` 都读它；两个输入框也都写它。`humanProfile` 响应仍带 `deviceName` 以兼容现有消息格式，但它由实时 `hostName` 派生，`setHumanProfile` 会先把改动交给 `weave.setHostName`。`rooms.json` 的 `humanProfile` 仍保留 `deviceName` 兼容镜像并同步写回，但只在没有 Weave 时用作回退，不再决定显示名称。
+- **旧数据合并**：如果 `hostName.json` 已存在（或 config 显式给了 `hostName`），它优先并回填旧 Profile 的 `deviceName`；否则旧 Profile 中用户自定义的设备名（不是 `deviceId` 前缀 fallback）会写进 Weave `hostName`。这样当前生产里 `deviceName: mac-air` 的旧状态升级后，机器列表也会显示 `mac-air`。已存储的历史消息快照不会改写，只有新消息跟随当前名称。
 - `teamAgentsDir`：TeamAgent 记忆目录根，保存在 `rooms.json` 覆盖值；默认仍来自插件 Config。
 - 项目和设备的授权：`workspaceGrants`，只在共享与权限里编辑。
 - 本机路由：Network；单台机器的增量线路：Pair 中对应机器展开。两者共享路由接口，但作用域不同。
 - 房间成员、TeamAgent 绑定、Webhook 与删除：Chat Room。
+- 搜索入口与快捷键行为：见 [SEARCH.md](SEARCH.md)。

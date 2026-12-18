@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -39,6 +39,48 @@ test('owner profile survives without Weave; room self and sent snapshots use a s
   assert.equal(user.deviceId,deviceId);
   assert.equal(agent.deviceId,deviceId);
   assert.equal(agent.human,undefined);
+});
+
+test('device name is one shared value for Profile, machine list, and new messages', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'dsh-device-name-'));
+  const nameWrites = [];
+  let weave;
+  let currentWeave;
+  const ctx = { get: name => name === 'dshWeave' ? currentWeave : undefined };
+  const chat = new DshChatService(ctx, { path: join(folder, 'rooms.json') });
+  t.after(() => chat.close());
+  await chat.setHumanProfile({ ...profile, deviceName: 'mac-air' });
+  weave = {
+    hostName: 'Xiangs-MacBook-Air', config: {}, hostNameFile: join(folder, 'hostName.json'),
+    subscribe: () => () => {},
+    async setHostName(value) {
+      nameWrites.push(value); this.hostName = value;
+      await writeFile(this.hostNameFile, `${JSON.stringify({ version: 1, hostName: value })}\n`);
+      return { hostName: value };
+    },
+  };
+  currentWeave = weave;
+  chat.attachWeave(); await chat.ready;
+  assert.equal(weave.hostName, 'mac-air', 'a custom Device label from the old store becomes the machine name');
+  assert.deepEqual(nameWrites, ['mac-air']);
+  const { id } = await chat.createRoom({ name: 'Names' });
+  const send = () => chat.send({ roomId: id, author: `dsh-chat-room-${id}`, text: 'hi' });
+  await send();
+  assert.equal((await chat.messages(id)).at(-1).human.deviceName, 'mac-air');
+  await chat.setHumanProfile({ ...profile, name: 'Lin', deviceName: 'Atelier' });
+  assert.equal(weave.hostName, 'Atelier');
+  assert.equal(nameWrites.at(-1), 'Atelier');
+  await send();
+  assert.equal((await chat.messages(id)).at(-1).human.deviceName, 'Atelier', 'a Profile save reaches Weave and new messages');
+  await weave.setHostName('Renamed');
+  assert.equal((await chat.humanProfile()).deviceName, 'Renamed', 'a Weave rename is visible in Profile without another save');
+  await send();
+  assert.equal((await chat.messages(id)).at(-1).human.deviceName, 'Renamed', 'a Weave rename reaches the next message');
+  await chat.close();
+  const restarted = new DshChatService(ctx, { path: join(folder, 'rooms.json') });
+  t.after(() => restarted.close());
+  restarted.attachWeave(); await restarted.ready;
+  assert.equal((await restarted.humanProfile()).deviceName, 'Renamed', 'an explicit Weave name wins when reconciling old state on restart');
 });
 
 test('avatar preferences persist by identity, not display name or runtime, without changing human snapshots',async t=>{

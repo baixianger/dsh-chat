@@ -16,6 +16,7 @@ test("client contributes a left-rail rooms panel instead of hijacking a session"
   assert.equal(plugin.inject.includes("workspaces"), true);
   assert.equal(plugin.inject.includes("uiConversation"), false, "no session-scoped conversation contribution remains");
   assert.equal(plugin.inject.includes("uiWorkspace"), true, "the panel needs the native navigator to open bound sessions");
+  assert.equal(plugin.inject.includes("shortcuts"), true, "quick search registers through the native shortcut service");
   const registrations = [];
   const disposed = [];
   const cleanups = [];
@@ -24,6 +25,7 @@ test("client contributes a left-rail rooms panel instead of hijacking a session"
     locale: { register: () => () => {}, bind: () => (key) => key },
     sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
     workspaces: { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } },
+    shortcuts: { register: () => () => {}, catalog: { getSnapshot: () => [] } },
     effect: (callback) => { cleanups.push(callback()); },
     slots: {
       inject(name, mount) { mount(); return () => disposed.push(name); },
@@ -67,6 +69,7 @@ test("the rooms page lists rooms through the host's /api route", async () => {
       locale: { register: () => () => {}, bind: () => (key) => key },
       sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
       workspaces: { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } },
+      shortcuts: { register: () => () => {}, catalog: { getSnapshot: () => [] } },
       effect: (callback) => callback(),
       slots: { inject: (_name, mount) => (mount(), () => {}), register(options, component) { registrations.push({ options, component }); } }
     });
@@ -92,6 +95,7 @@ function nodes(tree) {
 async function harness(t, overrides = {}) {
   let react = fakeReact(), plugin, page;
   const requests = [], original = globalThis.fetch, opened=[], archivedSessionIds=[];
+  const shortcutCommands = [];
   const members = [
     { kind: "session", sessionId: "same", alias: "Alice", state: "idle" },
     { kind: "remote", hostId: "mac", sessionId: "same", alias: "Alice", state: "running" },
@@ -113,6 +117,7 @@ async function harness(t, overrides = {}) {
     return { ok: true, json: async () => ({ ok: true, value: responses[body.endpoint] }) };
   };
   plugin.apply({ uiWorkspace:{openSession:id=>opened.push(id)}, locale: { register() {}, bind: () => key => key }, sessions: { list: { getSnapshot: () => ({ byId: { same: { id: "same", title: "Alice" } } }) } },
+    shortcuts: { register(command) { shortcutCommands.push(command); return () => {}; }, catalog: { getSnapshot: () => [{ id: 'chatrooms.search', keys: ['⌘ K'] }] } },
     workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: "w", title: "Local", sessionIds: ["same"] }], archivedSessionIds }) } },
     effect: fn => fn(), slots: { inject: (_, fn) => fn(), register: (options, component) => { if (options.name === "main") page = component; } } });
   const mount = (component, props) => {
@@ -124,7 +129,7 @@ async function harness(t, overrides = {}) {
   const render = mount(page, {});
   render(); await new Promise(resolve => setImmediate(resolve));
   const child = (name, parent = render) => { const el = nodes(parent()).find(n => n.type.name === name); assert.ok(el, name); return mount(el.type, el.props); };
-  return { render, child, requests, responses, members, opened, archivedSessionIds };
+  return { render, child, requests, responses, members, opened, archivedSessionIds, shortcutCommands };
 }
 
 test('group rail opens matching native and remote sessions without same-id fallback or eager history',async t=>{
@@ -1052,6 +1057,46 @@ test('the reusable Chat Room settings section chooses the room and navigates to 
   const next = child('RoomsSettings'); next();
   assert.equal(findByAriaLabel(next(), 'chooseRoom').props.value, 'two');
   assert.equal(nodes(render()).find(n => n.type.name === 'RoomChat')?.props.room.id, 'two', 'choosing a room navigates behind the modal');
+});
+
+test('the Rooms title icon and the native search shortcut open the same quick-search dialog', async t => {
+  const { render, shortcutCommands } = await harness(t);
+  assert.equal(nodes(render()).find(n => n.type === 'input' && n.props.type === 'search'), undefined, 'the rail no longer reserves a permanent search field');
+  const trigger = findByAriaLabel(render(), 'search');
+  assert.equal(trigger.type, 'button');
+  trigger.props.onClick();
+  const dialog = () => nodes(render()).find(n => n.type === 'dialog' && n.props.className === 'dshChatSearchDialog');
+  assert.ok(dialog(), 'the title-row icon opens the search overlay');
+  const input = () => nodes(dialog()).find(n => n.type === 'input');
+  input().props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.equal(dialog(), undefined, 'Escape closes the overlay while the search field owns the keyboard');
+  trigger.props.onClick();
+  assert.ok(dialog());
+  input().props.onChange(field('Mini'));
+  const sessionHits = () => nodes(dialog()).filter(n => n.type === 'button' && n.props.role === 'option');
+  assert.equal(sessionHits().length, 1);
+  assert.ok(textOf(sessionHits()[0]).includes('Remote'));
+  input().props.onKeyDown({ key: 'Enter', preventDefault() {} });
+  render(); await settle();
+  assert.equal(dialog(), undefined, 'choosing a hit closes the dialog');
+  assert.equal(nodes(render()).find(n => n.type.name === 'DirectSession')?.props.session.id, 'same');
+  const command = shortcutCommands.find(entry => entry.id === 'chatrooms.search');
+  assert.ok(command, 'the native shortcut service receives a chatrooms.search command');
+  assert.deepEqual(command.defaults['web:macos'], { code: 'KeyK', modifiers: ['primary', 'shift'] }, 'Web rejects plain Mod+K defaults and DSH already owns it for Search sessions');
+  assert.deepEqual(command.defaults['desktop:macos'], { code: 'KeyK', modifiers: ['primary', 'shift'] }, 'Desktop leaves the native session search ⌘K binding untouched');
+  assert.equal(command.defaults['web:linux'], undefined, 'DSH Web only admits a small set of Linux defaults; desktop Linux still has the binding');
+  assert.deepEqual(command.regions, ['page', 'editable']);
+  const decision = command.resolve({});
+  assert.equal(decision.status, 'handled');
+  decision.run();
+  assert.ok(dialog(), 'the shortcut opener opens the same dialog');
+  input().props.onChange(field('One'));
+  assert.equal(sessionHits().length, 1);
+  assert.match(textOf(sessionHits()[0]), /One/);
+  input().props.onKeyDown({ key: 'Enter', preventDefault() {} });
+  render(); await settle();
+  assert.equal(nodes(render()).find(n => n.type.name === 'RoomChat')?.props.room.id, 'one');
+  assert.equal(dialog(), undefined);
 });
 
 test('room settings list and create this room webhooks', async t => {
