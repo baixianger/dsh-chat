@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.76 · 2026-12-18
+
+Refined the rc.75 save interaction: text/name forms keep an explicit Save button again (Profile, Device name, TeamAgent directory). Save is disabled until the value is dirty, becomes Saved in place after success, and turns back into Save as soon as the field changes again. Removed the separate Saved paragraph for these forms so the card height does not change. Discrete local-permission and network-route controls keep autosave, with a fixed-height status slot; the pairing-code Copy icon is unchanged.
+
 ## 0.1.0-rc.75 · 2026-12-18
 
 Settings save interaction cleanup. Removed the per-section Save/Cancel buttons from Profile, Local permissions, Network routes, Device name and TeamAgent directory. Discrete controls (avatar, radio/checkbox, route toggles) save immediately; text inputs save on blur or Enter; a compact Saved status appears in place until the next edit. The pairing-code Copy text button is now a copy icon at the top-right of the field that swaps to a checkmark with Copied label.

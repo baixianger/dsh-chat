@@ -773,16 +773,18 @@ test('group avatar is stable across renames and profile edits only send local fi
   const edit=child('LocalProfile',settings);edit();await settle();
   findByAriaLabel(edit(),'profileAvatar 12').props.onClick();
   await settle();
-  assert.deepEqual(requests.filter(r=>r.endpoint==='setHumanProfile').at(-1).args,{avatar:11,name:'Nora',deviceName:'Studio'});
+  assert.equal(requests.filter(r=>r.endpoint==='setHumanProfile').length,0,'choosing an avatar waits for the explicit Save button');
   assert.equal(findByAriaLabel(edit(),'avatarShuffle · SuperAgent'),undefined);
   assert.ok(!nodes(edit()).some(n=>n.props['aria-label']?.startsWith('SuperAgent ')));
   nodes(edit()).find(n=>n.type==='input').props.onChange(field(' Nora W '));
-  nodes(edit()).find(n=>n.type==='input').props.onBlur();
-  await settle();
+  assert.equal(button(edit,'profileSave').props.disabled,false);
+  await edit().props.onSubmit({preventDefault(){}});
   assert.deepEqual(requests.filter(r=>r.endpoint==='setHumanProfile').at(-1).args,{avatar:11,name:'Nora W',deviceName:'Studio'});
   assert.equal(requests.filter(r=>r.endpoint==='avatarCatalog').length,1);
   assert.ok(nodes(render()).some(n=>n.type==='dialog'), 'saving the profile keeps the settings dialog open');
-  assert.ok(nodes(edit()).some(n=>n.children.includes('saved')));
+  assert.equal(button(edit,'profileSave'),undefined);
+  assert.equal(button(edit,'saved').props.disabled,true,'the same button now reads Saved every render, without adding a new row');
+  assert.equal(nodes(edit()).some(n=>n.type==='p' && n.children.includes('saved')),false);
 });
 
 /** A React double that runs hook bodies across one render pass. */
@@ -1008,11 +1010,13 @@ test('the Profile section owns the editable TeamAgent root and locks it once a T
   assert.equal(input().props.value, '/srv/team-agents');
   assert.equal(input().props.disabled, false);
   input().props.onChange(field('/srv/new-team-agents'));
-  input().props.onBlur();
+  assert.equal(button(team, 'profileSave').props.disabled, false);
+  await nodes(team()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
   await settle();
   assert.deepEqual(requests.find(r => r.endpoint === 'setTeamAgentsDir').args, { teamAgentsDir: '/srv/new-team-agents' });
   assert.equal(input().props.value, '/srv/new-team-agents');
-  assert.ok(nodes(team()).some(n => n.children.includes('saved')));
+  assert.equal(button(team, 'saved').props.disabled, true);
+  assert.equal(nodes(team()).some(n => n.type === 'p' && n.children.includes('saved')), false);
   responses.teamSettings = { root: '/srv/new-team-agents', teamAgents: [{ roomId: 'one', name: 'One', dir: '/srv/new-team-agents/one' }] };
   const locked = child('TeamSettingsCard', settings); locked(); await settle();
   assert.equal(findByAriaLabel(locked(), 'teamAgentsRoot').props.disabled, true);
@@ -1138,11 +1142,12 @@ test("the pairing section edits this machine's name and keeps the dialog open af
   assert.equal(findByAriaLabel(pair(), 'hostNameLabel').props.value, 'Studio');
   assert.ok(!nodes(pair()).some(n => n.type === 'code' && String(n.children[0]).length === 64), 'no serial-like key line');
   findByAriaLabel(pair(), 'hostNameLabel').props.onChange(field('Atelier'));
-  findByAriaLabel(pair(), 'hostNameLabel').props.onBlur();
+  await button(pair, 'profileSave').props.onClick();
   await settle();
   assert.deepEqual(requests.find(r => r.path === '/api/dsh-weave' && r.endpoint === 'setHostName').args, { hostName: 'Atelier' });
   assert.ok(nodes(settings()).some(n => n.type.name === 'DeviceSettings'), 'saving keeps the dialog open');
-  assert.ok(nodes(pair()).some(n => n.children.includes('saved')));
+  assert.equal(button(pair, 'saved').props.disabled, true);
+  assert.equal(nodes(pair()).some(n => n.type === 'span' && n.props.role === 'status'), false, 'Saved lives in the button, not an extra line');
 });
 
 test('pairing code Copy is an icon over the field and switches to Copied in place', async t => {
