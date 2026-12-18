@@ -953,7 +953,7 @@ test('the settings dialog switches sections in place through its sidebar', async
   const first = child('RoomsSettings'); first(); await settle();
   const nav = () => nodes(first()).filter(n => n.props.className === 'dshChatSettingsNavItem');
   const navText = () => nav().map(n => textOf(n).trim());
-  assert.deepEqual(navText(), ['profileTitle', 'sharePermissions', 'pair', 'networkTitle', 'chatRoom']);
+  assert.deepEqual(navText(), ['profileTitle', 'navShare', 'pair', 'navNetwork', 'chatRoom']);
   assert.ok(nodes(first()).some(n => n.type.name === 'SharePermissions'));
   nav()[3].props.onClick();
   const second = child('RoomsSettings'); second(); await settle();
@@ -961,7 +961,7 @@ test('the settings dialog switches sections in place through its sidebar', async
   assert.equal(nodes(render()).filter(n => n.type === 'dialog').length, 1);
   const current = nodes(second()).filter(n => n.props.className === 'dshChatSettingsNavItem' && n.props['aria-current'] === 'true');
   assert.equal(current.length, 1);
-  assert.equal(textOf(current[0]).trim(), 'networkTitle');
+  assert.equal(textOf(current[0]).trim(), 'navNetwork');
 });
 
 test('the settings shell follows DSH chrome: title, action header, icon navigation and no divider', async t => {
@@ -979,6 +979,9 @@ test('the settings shell follows DSH chrome: title, action header, icon navigati
   assert.match(source, /\.dshChatSettingsNavItem\[aria-current=true\] \{ background: var\(--dsw-specific-sidebar-nav-item-active/);
   assert.doesNotMatch(source, /dshChatSettingsNavItem\[aria-current=true\] \{[^}]*button-primary-fill/);
   assert.match(source, /grid-template: "title header" auto "nav body" minmax\(0,1fr\) \/ 212px minmax\(0,1fr\)/);
+  assert.match(source, /\.dshChatSettingsRow \{[^}]*gap: 8px;[^}]*padding: 16px 0;/);
+  assert.match(source, /\.dshChatSettingsRowText \{[^}]*gap: 4px;[^}]*padding-right: 48px;/);
+  assert.match(source, /\.dshChatSettingsRowControl \.dshChatInput \{[^}]*background: var\(--dsw-alias-bg-module-platform\)/);
 });
 
 test('the Profile section owns the editable TeamAgent root and locks it once a TeamAgent exists', async t => {

@@ -46,7 +46,8 @@ summary: ChatRooms 设置审计结论：Profile 管本机身份与目录，共�
 - 824px × min(800px, viewport) 的 dialog，圆角 panel、`bg-layer-2`、prominent 阴影。网格为 `title header / nav body`，左列 212px。
 - 左上标题 16px/500，右上仅关闭按钮（28px，14px 图标）。内容的分区标题是独立的 18px/500。
 - 导航项高 40px、14px/400、16px 图标、8px 间距；当前项用 `--dsw-specific-sidebar-nav-item-active`，不反白、不用品牌色填充整行；没有分隔线。
-- 内容区 24px 内边距，分组间距 28px，组标题 13px/500，卡片使用 DSH 设置卡片 token（圆角 xl、0.5px 描边）；行 16px 上下内距、0.5px 分隔线，说明文字 12px/18px。
+- 内容区 24px 内边距，分组间距 28px，组标题 13px/500，卡片使用 DSH 设置卡片 token（圆角 xl、0.5px 描边）；行 gap 8px、上下 16px、0.5px 分隔线，文字列 gap 4px + 右留白 48px，标题 14px/22px、说明 12px/18px。控件统一 36px 高、`--dsw-alias-bg-module-platform` 灰底、无边框、radius-md；不再沿用旧表单的整宽白框。
+- 截图对照证据：DSH 原生 `internal/evidence/ui-audit-dsh-settings.png` 与 ChatRooms `internal/evidence/ui-audit-local-profile-v2.png`、`ui-audit-local-pair-v2.png`，实测 824×800、212px 左列、28px 圆角、559px 卡片宽度及行盒模型均以安装版 0.3.0-rc.1 为准。
 
 ## 设置字段盘点
 

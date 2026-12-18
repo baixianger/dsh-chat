@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.73 · 2026-12-18
+
+ChatRooms settings now match the native DSH settings layout after a screenshot and computed-style audit. Profile rows use the native 8px row gap, 48px text gutter, 16px vertical padding, 14px/22px titles and 12px/18px descriptions; inputs and buttons use DSH's 36px gray pill control surface. Device and profile forms are split into native card rows instead of one padded form box, the Profile has a proper group label, nav labels fit instead of truncating in English, and the vertical divider remains gone. Evidence screenshots: internal/evidence/ui-audit-dsh-settings.png and ui-audit-local-profile-v2.png.
+
 ## 0.1.0-rc.72 · 2026-12-18
 
 Empty-state audit and reusable Chat Room settings. Empty rooms no longer repeat "No rooms yet." in the rail; the empty right pane is a centered welcome with seven scattered portraits, a short prompt, and a working room-name input. An empty paired-device list offers a direct Pair device action instead of dead text; a device with no shared sessions or offline is a quiet status row, not a dead-end disclosure. The room settings section is now always labelled Chat Room and contains a room selector; choosing another room navigates the Rooms view to it while the dialog stays open, and the room gear opens this same section with the active room preselected. Room-scoped transient state resets when the selection changes.
