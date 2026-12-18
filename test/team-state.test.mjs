@@ -35,7 +35,10 @@ const chat = {
   async addMember(roomId,member) {
     const room=this.state.rooms.find(r=>r.id===roomId);
     if(!room) throw new Error('Room not found');
-    room.members??=[]; room.members.push({...member}); return member;
+    room.members??=[];
+    const existing=room.members.find(m=>m.kind===member.kind&&m.sessionId===member.sessionId&&(m.hostId??null)===(member.hostId??null));
+    if(existing){Object.assign(existing,member);return {...existing};}
+    room.members.push({...member}); return member;
   },
   async removeMember(roomId,member) {
     const room=this.state.rooms.find(r=>r.id===roomId);
@@ -521,7 +524,141 @@ test('a lost member session is rebuilt in its own project on the next dispatch o
   });
 });
 
-test('a due routine re-hosts the TeamAgent; an owner pause or a deleted automation is left alone', async () => {
+test('an abstract member binds a workspace without a Session, creates once, and can switch Sessions and rename', async () => {
+  const root = await temp();
+  await host(root, async (ctx, archived, workspaces) => {
+    const sessions = await fakeSessions(ctx, workspaces).install();
+    sessions.agents.set('a', { session: session('a') });
+    const store = new TeamState(ctx, { ...freshChat(), access: { grants: [] } }, { teamAgentsDir: join(root, 'agents') });
+    try {
+      const initial = await store.save({ roomId:'one', expectedRevision:0, changes:{} });
+      const created = await store.createAbstractMember({
+        roomId:'one', expectedRevision:initial.revision, name:'Enetpulse 1.0', duties:'Watch events', workspaceId:'w1',
+      });
+      const roleId = created.roles[0].id;
+      assert.equal(created.roles[0].name, 'Enetpulse 1.0');
+      assert.deepEqual(created.bindings, [{ roleId, sessionId:null, workspaceId:'w1', preset:'standard' }]);
+      assert.deepEqual(membersOf(store), [], 'an abstract member has no roster seat or Session yet');
+
+      const [first, second] = await Promise.all([
+        store.resolveMention({ roomId:'one', reference:`team:role:${roleId}` }),
+        store.resolveMention({ roomId:'one', reference:`team:role:${roleId}` }),
+      ]);
+      assert.equal(first, 'session:s1');
+      assert.equal(second, 'session:s1');
+      assert.equal(sessions.created.length, 1, 'concurrent first mentions create one Session');
+      assert.deepEqual(sessions.created[0], { agentPreset:'standard', workspaceId:'w1' });
+      assert.deepEqual(membersOf(store), [{ kind:'session', sessionId:'s1', alias:'Enetpulse 1.0' }]);
+
+      const afterMention = await store.view({ roomId:'one' });
+      const renamed = await store.renameMember({
+        roomId:'one', roleId, expectedRevision:afterMention.revision, name:'Enetpulse Event',
+      });
+      assert.equal(renamed.roles[0].id, roleId, 'rename keeps identity');
+      assert.equal(renamed.roles[0].name, 'Enetpulse Event');
+      assert.equal(renamed.roles[0].duties, 'Watch events');
+      assert.deepEqual(renamed.bindings, afterMention.bindings, 'rename keeps the binding');
+      assert.deepEqual(membersOf(store), [{ kind:'session', sessionId:'s1', alias:'Enetpulse Event' }]);
+      assert.equal(await store.resolveMention({ roomId:'one', reference:`team:role:${roleId}` }), 'session:s1');
+
+      await assert.rejects(
+        store.bindMemberSession({ roomId:'one', expectedRevision:renamed.revision, roleId, sessionId:'a' }),
+        /TeamAgent Sessions cannot be member Sessions/,
+      );
+      const { sessionId } = await ctx.sessionController.create({ agentPreset:'standard', workspaceId:'w1' });
+      assert.equal(sessionId, 's2');
+      const switched = await store.bindMemberSession({
+        roomId:'one', expectedRevision:renamed.revision, roleId, sessionId,
+      });
+      assert.deepEqual(switched.bindings, [{ roleId, sessionId:'s2', workspaceId:'w1', preset:'standard' }]);
+      assert.deepEqual(membersOf(store), [{ kind:'session', sessionId:'s2', alias:'Enetpulse Event' }]);
+      assert.equal(await store.resolveMention({ roomId:'one', reference:`team:role:${roleId}` }), 'session:s2');
+    } finally { await store.close(); }
+  });
+});
+
+test('a remote workspace binding uses the granted host and retries one idempotent Session request', async () => {
+  const root = await temp();
+  await host(root, async ctx => {
+    const base = freshChat(), calls = [], added = [];
+    let failOnce = true;
+    const chat = {
+      ...base,
+      async remoteSessions() {
+        return [{ hostId:'mac', hostName:'Mac Pro', workspaces:[
+          { id:'rw', title:'Enetpulse', sessions:[{ id:'remote-old', access:'send' }] },
+        ] }];
+      },
+      async remoteCreateSession(args) {
+        calls.push(args);
+        if (failOnce) { failOnce = false; throw new Error('response lost'); }
+        return { sessionId:'remote-new', hostId:'mac' };
+      },
+      async addMember(roomId, member) { added.push(member); return base.addMember.call(chat, roomId, member); },
+    };
+    const store = new TeamState(ctx, chat, { teamAgentsDir: join(root, 'agents') });
+    try {
+      const initial = await store.save({ roomId:'one', expectedRevision:0, changes:{} });
+      const created = await store.createAbstractMember({
+        roomId:'one', expectedRevision:initial.revision, name:'Enetpulse 2.0', workspaceId:'rw', hostId:'mac',
+      });
+      const roleId = created.roles[0].id;
+      assert.deepEqual(created.bindings, [{ roleId, sessionId:null, workspaceId:'rw', preset:'standard', hostId:'mac' }]);
+      assert.deepEqual(added, []);
+      await assert.rejects(store.resolveMention({ roomId:'one', reference:`team:role:${roleId}` }), /response lost/);
+      const pending = await store.view({ roomId:'one' });
+      assert.ok(pending.bindings[0].createRequestId, 'the idempotency key is durable before the remote call');
+      const resolved = await store.resolveMention({ roomId:'one', reference:`team:role:${roleId}` });
+      assert.equal(resolved, 'remote:mac:remote-new');
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0].hostId, 'mac');
+      assert.equal(calls[0].workspaceId, 'rw');
+      assert.equal(calls[0].requestId, calls[1].requestId, 'a retry reuses one request id');
+      assert.equal(added.at(-1).kind, 'remote');
+      assert.equal(added.at(-1).hostId, 'mac');
+      assert.equal(added.at(-1).sessionId, 'remote-new');
+      assert.equal(await store.resolveMention({ roomId:'one', reference:`team:role:${roleId}` }), 'remote:mac:remote-new');
+      assert.equal(calls.length, 2, 'an existing remote Session is not created again');
+    } finally { await store.close(); }
+  });
+});
+
+test('nightly worklogs skip empty days, are idempotent across retries, cross midnight, and survive recovery', async () => {
+  const root = await temp();
+  await host(root, async (ctx, archived) => {
+    const sessions = await fakeSessions(ctx).install();
+    const messages = [{ id:'m1', authorAlias:'Alice', author:'alice', text:'Finished the import', sentAt:new Date(2026,0,15,12,0).getTime() }];
+    const store = new TeamState(ctx, { ...freshChat(), access:{ grants:[] }, messages:async()=>messages }, { teamAgentsDir:join(root,'agents') });
+    try {
+      await store.save({ roomId:'one', expectedRevision:0, changes:{ name:'Echo' } });
+      await store.createRuntime({ roomId:'one', expectedRevision:1 });
+      assert.match(await readFile(join(root,'agents','one','AGENTS.md'),'utf8'), /durable identity/);
+      const wrote = await store.nightly({ now:new Date(2026,0,16,9,0).getTime() });
+      assert.equal(wrote.length, 1);
+      assert.equal(wrote[0].date, '2026-01-15');
+      const file = join(root,'agents','one','2026-01-15-工作日志.md');
+      const text = await readFile(file, 'utf8');
+      assert.match(text, /^---\n/);
+      assert.match(text, /\nsummary: /);
+      assert.match(text, /Finished the import/);
+      const first = await store.worklogs({ roomId:'one' });
+      assert.equal(first.length, 1);
+      assert.equal(first[0].title, '工作日志');
+      assert.equal(first[0].readOnly, true);
+      assert.deepEqual(await store.nightly({ now:new Date(2026,0,16,9,1).getTime() }), [], 'a retry does not duplicate the same day');
+      assert.deepEqual(await store.nightly({ now:new Date(2026,0,17,9,0).getTime() }), [], 'a day without work creates no file');
+      messages.push({ id:'m2', authorAlias:'Bob', author:'bob', text:'Late handoff', sentAt:new Date(2026,0,16,23,59).getTime() });
+      assert.equal((await store.nightly({ now:new Date(2026,0,17,9,2).getTime() })).length, 1, 'the previous local day includes a 23:59 message');
+      assert.equal((await store.worklogs({ roomId:'one' })).length, 2);
+      archived.push('m1');
+      await store.archived('m1');
+      assert.equal((await store.view({ roomId:'one' })).runtime, 'm2', 'the TeamAgent is recovered by the system');
+      assert.equal((await store.worklogs({ roomId:'one' })).length, 2, 'the new Session can read the existing worklogs');
+    } finally { await store.close(); }
+  });
+});
+
+test('an archived TeamAgent is replaced automatically and only its held routine is resumed', async () => {
   const root = await temp(), roomId = 'one';
   const due = Date.parse('2030-01-02T09:00:00.000Z');
   const schedule = fakeSchedule(new Date(due).toISOString());
@@ -536,46 +673,35 @@ test('a due routine re-hosts the TeamAgent; an owner pause or a deleted automati
       await store.addRoutine({ roomId, expectedRevision: 1, title: 'Daily review', time: '09:00', weekdays: [1, 2, 3, 4, 5, 6, 7], timeZone: 'UTC' });
       assert.equal(schedule.entries.get(id).status, 'active');
 
+      // The archive event itself re-hosts in the same memory directory. No old
+      // Session code runs, and the same held automation follows the new seat.
       archived.push('a');
       await store.archived('a');
-      const retired = await store.view({ roomId });
-      assert.equal(retired.runtime, null);
-      assert.equal(schedule.entries.get(id).status, 'paused');
-      assert.equal(retired.routines[0].hold, schedule.entries.get(id).updatedAt);
-      assert.deepEqual(membersOf(store), []);
-
-      // Not due yet: nothing is started.
-      assert.deepEqual(await store.reconcile({ now: due - 10 * 60_000 }), []);
-      assert.equal(sessions.created.length, 0);
-
-      // Due soon: a new TeamAgent starts in the same directory and the automation resumes.
-      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), [{ roomId, runtime: 'm1' }]);
+      const revived = await store.view({ roomId });
+      assert.equal(revived.runtime, 'm1');
       assert.deepEqual(sessions.created, [{ agentPreset: 'team-agent', cwd: join(root, 'agents', roomId) }]);
       assert.equal(schedule.entries.get(id).status, 'active');
       assert.deepEqual(schedule.entries.get(id).target, { kind: 'session', sessionId: 'm1' });
-      const revived = await store.view({ roomId });
-      assert.equal(revived.runtime, 'm1');
       assert.equal(revived.routines[0].hold, null);
       assert.deepEqual(membersOf(store), [{ kind: 'session', sessionId: 'm1', alias: 'TeamAgent' }]);
 
-      // A pause the owner made in DSH while the TeamAgent is gone is not resumed.
+      // A pause the owner made in DSH is not undone when the next Session is
+      // replaced. Recovery must not blindly re-arm every confirmed routine.
+      schedule.entries.get(id).status = 'paused';
+      schedule.entries.get(id).updatedAt = 'owner';
       archived.push('m1');
       await store.archived('m1');
-      schedule.entries.get(id).updatedAt = 'owner';
-      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), []);
-      assert.equal(sessions.created.length, 1);
+      const paused = await store.view({ roomId });
+      assert.equal(paused.runtime, 'm2');
+      assert.equal(schedule.entries.get(id).status, 'paused');
+      assert.equal(sessions.created.length, 2);
 
-      // An automation the owner made active again is re-pointed at the new session.
-      schedule.entries.get(id).status = 'active';
-      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), [{ roomId, runtime: 'm2' }]);
-      assert.deepEqual(schedule.entries.get(id).target, { kind: 'session', sessionId: 'm2' });
-
-      // A deleted automation is never re-created by the background check.
+      // A deleted automation is never re-created by the automatic recovery.
+      schedule.entries.delete(id);
       archived.push('m2');
       await store.archived('m2');
-      schedule.entries.delete(id);
-      assert.deepEqual(await store.reconcile({ now: due - 60_000 }), []);
-      assert.equal(sessions.created.length, 2);
+      assert.equal((await store.view({ roomId })).runtime, 'm3');
+      assert.equal(sessions.created.length, 3);
 
       // Deleting the room removes the automations that would keep waking the old session.
       const again = await store.addRoutine({ roomId, expectedRevision: (await store.view({ roomId })).revision, title: 'Standup', time: '10:00', weekdays: [1, 2, 3, 4, 5], timeZone: 'UTC' });

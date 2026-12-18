@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.78 · 2026-12-18
+
+Group-level TeamAgent: archived Session is replaced automatically in the same room memory directory (only our held routines resume), the live prompt declares the group as identity and reads recent worklogs. Unmentioned Team posts go once to the single TeamAgent seat with self-trigger and duplicate-claim protection; context is trimmed. Abstract members can be created with a workspace only, bound/switched to existing local or remote Sessions, renamed, and lazily create exactly one Session on first mention. Remote creation requires explicit send+invites permission and is idempotent. TeamAgent status uses an owner query instead of treating unknown as offline; TeamAgent avatar is shared in the signed policy. Team-only member tools are mounted in the team-agent preset. Nightly read-only `YYYY-MM-DD-工作日志.md` files with YAML summary skip empty days; the rooms composer now uses Enter for newline and Shift+Enter to send (IME-safe).
+
 ## 0.1.0-rc.77 · 2026-12-18
 
 TeamAgent root directory now has a folder-picker button that reuses DSH's own adaptive `directory.browser` Factory (same path as Add workspace: native OS chooser on local hosts, in-app directory dialog for remote/browse hosts). The settings dialog temporarily leaves the top layer while the picker is open and reopens with its state intact. Fresh installs create the default root (`$DSH_HOME/team-agents`, 0700) before any TeamAgent exists; a picked path fills the input and enables Save.

@@ -33,3 +33,5 @@
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
+          - id: team-management-tools
+            name: dsh-chat/team-tools

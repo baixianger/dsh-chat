@@ -54,6 +54,16 @@ Team 房的消息不是「先汇总到 host 再分发」，而是**签名事件�
 
 ## 存储与回收
 
+### 群级 TeamAgent 生命周期与工作日志（rc.78）
+
+- TeamAgent 的持久身份是群，Session 只是当前执行载体。运行中的 TeamAgent Session 被归档时，`workspace/session-archived` 事件和 `#current` 都会在同一个 `teamAgentsDir/<roomId>` 目录里自动新建 Session、重绑 TeamAgent 席位；不依赖旧 Session 自己运行。并发恢复串行执行，已经由我们主动暂停的 Routine 会按 hold 记录恢复，管理员在 DSH 里手动暂停的不会被恢复。
+- 新 Session 的 `AGENTS.md` 声明群级身份和可替换 Session；每次投递也提示先读 `worklog.md` 与最新带日期的日志。所有没有明确 `@` 任何人的 Team 消息只额外送给每个群唯一的 TeamAgent 席位；用消息 claim 去重，作者等于 TeamAgent 自己的消息不会再触发它。上下文只保留最近两条，避免把已进入 Session 日志的整段群聊反复注入。远端成员的无 @ 消息也送达，不要求 TeamAgent Session 出现在“可共享 Session”里。
+- 每晚按 Host 本地时区取前一个本地自然日生成只读工作日志：`<teamAgentsDir>/<roomId>/YYYY-MM-DD-工作日志.md`，带 YAML front matter（`date`、`title`、`summary`）和消息/任务明细；当天没有消息也没有任务变更时不创建文件；文件存在即视为已成功，重试/重启/自动重绑后不重复。`teamWorklogs` 只读，日历额外显示这份只读区块，没有修改或删除入口。
+- 抽象成员就是带稳定 role id 的 `roles` + 可空的 `bindings`（`sessionId:null` 但有 `workspaceId`）。`createAbstractMember` 可在没有 Session 时创建并绑定本地/远端工作区；首次 @ 或派任务时用原 workspace/preset 自动创建 Session，多个并发首次触发只创建一个。`bindMemberSession` 可绑定或切换已有本机/远端 Session（旧席位移除，身份和 @ 引用不变）；`renameMember` 只改 name，别名随席位同步。
+- 新 TeamAgent 专属工具由 `lib/team-tools.js` 提供，只在 `team-agent` Agent Preset 内挂载；普通 Agent/Session 的 tool schema 看不到。工具仍用真实 `exec.agent.session.id` 反查 TeamState，要求它是该群 `runtime`，不接受模型传 roomId 或靠 preset 信任。包含成员列表/创建/绑定/改名、远端共享工作区发现、`routine_create`。
+- 远端成员 binding 带 `hostId`。远端 workspace/已有 Session 先按现有共享授权筛选；新建远端 Session 需对端显式 `send` workspace grant + `invites` 仍打开，`session.create` 只接受 `standard`，并记录 `requestId` 的持久幂等结果；重试同一个 binding 的 `createRequestId` 复用原 Session。未授权、只读或未配对拒绝。
+- 分布式 TeamAgent 的私有 Session 不进共享目录，成员状态改为向签名 Team owner 查询 `team.agent.status`，只有当前 Team 成员可请求，并要求返回的 session 是该群 runtime。未知状态不再显示为 offline；重连后清缓存再查询恢复。共享 TeamAgent 头像存于 owner-signed membership policy 的 `avatar` 字段，所有副本显示同一个 TeamAgent 头像选择（不再混用本机偏好/默认索引）。
+
 本机房间文件旁的 `.teams.sqlite` 是长期保存的副本，包含成员策略、消息、游标和领取记录。WAL + FULL。新库建表前开启 `auto_vacuum=INCREMENTAL`。约每 15 分钟错峰在空闲时尝试，空闲页达到 64 时最多回收 128 页，并执行 PASSIVE checkpoint；繁忙就跳过。不会删除历史，也不承诺活跃数据占用下降。未加应用层磁盘加密，须保护本机账号、数据目录和备份。
 
 维护旧库：停用所有写入进程，做包含 WAL 的一致备份并验证能恢复，预留至少两倍库大小的可用空间。仅在维护窗口且 `PRAGMA auto_vacuum` 不是 2 时，事务外执行 `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;`，再检查 `PRAGMA integrity_check` 和模式。运行中不自动整库 VACUUM，不单独删除 WAL。

@@ -44,3 +44,11 @@ test("the retired super-agent preset is gone", () => {
   assert.equal(presets["super-agent"], undefined);
   assert.equal(patch.includes("super-agent"), false);
 });
+
+test("team-management tools are mounted only inside the team-agent preset", () => {
+  const start = patch.indexOf("id: preset-team-agent");
+  assert.ok(start > 0);
+  const block = patch.slice(start);
+  assert.match(block, /- id: team-management-tools\n\s+name: dsh-chat\/team-tools/);
+  assert.equal((patch.match(/name: dsh-chat\/team-tools/g) ?? []).length, 1);
+});

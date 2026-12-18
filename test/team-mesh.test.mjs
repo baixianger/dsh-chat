@@ -111,3 +111,81 @@ test("the Team owner mirrors its timeline into the room's TeamAgent directory", 
   assert.deepEqual(lines.map(line => line.text), ['owner line', 'peer line']);
   await assert.rejects(readFile(join(b.agentsRoot, id, 'messages.jsonl')), 'a peer keeps no transcript of the owner\'s room');
 });
+
+test('unmentioned Team posts wake only the single TeamAgent seat, once, and never itself', async t => {
+  const { a, calls } = await fixture(t);
+  const { id } = await a.createRoom({ name: 'Attendance', members: [{ kind: 'session', sessionId: 'owner' }] });
+  await a.enableTeam(id);
+  await a.addMember(id, { kind: 'session', sessionId: 'agent', alias: 'TeamAgent' });
+  calls.length = 0;
+  await a.send({ roomId: id, author: 'human', text: 'no mention', mentions: [] });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][2], 'agent');
+  await a.send({ roomId: id, author: 'agent', text: 'self note', mentions: [] });
+  assert.equal(calls.length, 1, 'the TeamAgent does not wake itself with an unmentioned reply');
+  const beforeOwner = calls.length;
+  await a.send({ roomId: id, author: 'human', text: 'owner only', mentions: ['session:owner'] });
+  assert.equal(calls.length, beforeOwner + 1);
+  assert.equal(calls.at(-1)[2], 'owner', 'an explicit other-recipient message is not also sent to the TeamAgent');
+  const latest = a.teams.db.recent(id, 1)[0];
+  await a.teams.deliver(latest, new AbortController().signal);
+  assert.equal(calls.length, beforeOwner + 1, 'the event claim prevents duplicate wakes');
+});
+
+test('the TeamAgent avatar is owner-signed and consistent on every replica', async t => {
+  const { a, b } = await fixture(t);
+  const { id } = await a.createRoom({ name: 'Avatar', members: [{ kind: 'session', sessionId: 'owner' }] });
+  await a.enableTeam(id);
+  await a.addMember(id, remote);
+  await a.syncTeam(id);
+  assert.equal((await b.listRooms())[0].avatar, 2);
+  await a.teams.setTeamAgentAvatar(id, 7);
+  assert.equal(a.teams.record(id).policy.body.avatar, 7);
+  assert.equal((await b.listRooms())[0].avatar, 7);
+  await assert.rejects(b.teams.setTeamAgentAvatar(id, 8), /owner/);
+});
+
+test('remote Session creation requires the explicit writable grant and is idempotent per request id', async t => {
+  const { a, b, nodes } = await fixture(t);
+  const created = [], agents = new Map();
+  let next = 0;
+  b.ctx.sessionController = { async create(request) {
+    created.push(request);
+    const sessionId = `remote-${++next}`;
+    agents.set(sessionId, { session: { header: { id:sessionId, agentPreset:'standard' } } });
+    return { sessionId };
+  } };
+  b.ctx.agents = { get: id => agents.get(id) };
+  b.ctx.sessions = { async flush() {} };
+  const request = { hostId:'b', workspaceId:'w1', requestId:'create-1' };
+  const one = await a.remoteCreateSession(request);
+  const two = await a.remoteCreateSession(request);
+  assert.deepEqual(one, { sessionId:'remote-1', hostId:'b' });
+  assert.deepEqual(two, one);
+  assert.equal(created.length, 1, 'a duplicate request id reuses the created Session');
+  await b.setWorkspaceGrant({ hostId:'a', workspaceId:'w1', access:'none' });
+  await assert.rejects(a.remoteCreateSession({ ...request, requestId:'create-2' }), /session create denied/);
+  await b.setWorkspaceGrant({ hostId:'a', workspaceId:'w1', access:'read' });
+  await assert.rejects(a.remoteCreateSession({ ...request, requestId:'create-3' }), /session create denied/);
+  await b.setWorkspaceGrant({ hostId:'a', workspaceId:'w1', access:'send' });
+  await b.setLocalPolicy({ direct:'send', invites:false });
+  await assert.rejects(a.remoteCreateSession({ ...request, requestId:'create-4' }), /session create denied/);
+});
+
+test('a remote TeamAgent seat reports its owner live state and recovers after reconnect', async t => {
+  const { a, b, nodes } = await fixture(t);
+  const { id } = await a.createRoom({ name: 'Presence', members: [{ kind: 'session', sessionId: 'owner' }] });
+  await a.enableTeam(id);
+  await a.addMember(id, { kind: 'session', sessionId: 'agent', alias: 'TeamAgent' });
+  await a.addMember(id, remote);
+  a.ctx.dshBridge.status = async (sessionId) => ({ state: sessionId === 'agent' ? 'running' : 'idle' });
+  a.attachTeams({ view: async ({ roomId }) => roomId === id ? { runtime: 'agent' } : null });
+  const read = async () => (await b.listRooms()).find(room => room.id === id).members.find(m => m.sessionId === 'agent');
+  assert.equal((await read()).state, 'running', 'the owner answers the private TeamAgent seat status');
+  nodes.a.offline = true;
+  b.teamAgentStatusCache.clear();
+  assert.notEqual((await read()).state, 'running');
+  nodes.a.offline = false;
+  b.teamAgentStatusCache.clear();
+  assert.equal((await read()).state, 'running', 'reconnect restores the current owner state');
+});

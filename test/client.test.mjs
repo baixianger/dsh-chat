@@ -95,6 +95,7 @@ function nodes(tree) {
 async function harness(t, overrides = {}) {
   let react = fakeReact(), plugin, page;
   const requests = [], original = globalThis.fetch, opened=[], archivedSessionIds=[], directoryPickerCalls = [];
+  const sessionsById = { same: { id: "same", title: "Alice" } };
   const shortcutCommands = [];
   const members = [
     { kind: "session", sessionId: "same", alias: "Alice", state: "idle" },
@@ -121,7 +122,7 @@ async function harness(t, overrides = {}) {
     directoryPickerCalls.push(props);
     return props.open ? { type: 'directoryBrowser', props, children: [] } : null;
   };
-  plugin.apply({ uiWorkspace:{openSession:id=>opened.push(id)}, locale: { register() {}, bind: () => key => key }, sessions: { list: { getSnapshot: () => ({ byId: { same: { id: "same", title: "Alice" } } }) } },
+  plugin.apply({ uiWorkspace:{openSession:id=>opened.push(id)}, locale: { register() {}, bind: () => key => key }, sessions: { list: { getSnapshot: () => ({ byId: sessionsById }) } },
     shortcuts: { register(command) { shortcutCommands.push(command); return () => {}; }, catalog: { getSnapshot: () => [{ id: 'chatrooms.search', keys: ['⌘ K'] }] } },
     workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: "w", title: "Local", sessionIds: ["same"] }], archivedSessionIds }) } },
     effect: fn => fn(), slots: { inject: (_, fn) => fn(), factory: name => name === 'directory.browser' ? {} : undefined,
@@ -135,7 +136,7 @@ async function harness(t, overrides = {}) {
   const render = mount(page, { renderFactorySlot });
   render(); await new Promise(resolve => setImmediate(resolve));
   const child = (name, parent = render) => { const el = nodes(parent()).find(n => n.type.name === name); assert.ok(el, name); return mount(el.type, el.props); };
-  return { render, child, requests, responses, members, opened, archivedSessionIds, shortcutCommands, directoryPickerCalls };
+  return { render, child, requests, responses, members, opened, archivedSessionIds, shortcutCommands, directoryPickerCalls, sessionsById };
 }
 
 test('group rail opens matching native and remote sessions without same-id fallback or eager history',async t=>{
@@ -308,6 +309,50 @@ test("badge selection is a set of member references, independent of all draft te
   members[1].state = "idle";
   await submit("@Bob");
   assert.deepEqual(sent(), [[], ["session:same", "remote:mac:same"], ["remote:mac:same"]]);
+});
+
+test('the mention chooser shows one short TeamAgent name, not the session title with the room suffix', async t => {
+  const { child, responses, sessionsById } = await harness(t);
+  responses.teamRoles = { roles: [], revision: 3, manager: { name: 'Echo', runtime: 'same' } };
+  sessionsById.same = { id: 'same', displayTitle: 'TeamAgent - Echo' };
+  const chat = child('RoomChat'); chat(); await settle();
+  const labels = nodes(findByAriaLabel(chat(), 'mentionSession')).filter(n => n.type === 'button')
+    .map(n => (Array.isArray(n.children) ? n.children.join('') : String(n.children ?? '')));
+  assert.deepEqual(labels.filter(label => label.includes('@TeamAgent')), ['@TeamAgent'],
+    'one TeamAgent candidate, without “ - Echo”');
+});
+
+test('a member with unknown state stays selectable and is not called offline', async t => {
+  const { child, members, requests } = await harness(t);
+  members[2].state = 'unknown';
+  const chat = child('RoomChat'); chat(); await settle();
+  const choice = () => nodes(findByAriaLabel(chat(), 'mentionSession')).filter(n => n.type === 'button')
+    .find(n => (Array.isArray(n.children) ? n.children.join('') : String(n.children ?? '')).includes('@Bob'));
+  assert.equal(choice().props.disabled, false);
+  assert.ok(!JSON.stringify(choice()).includes('offline'), 'unknown is not rendered as offline');
+  choice().props.onClick();
+  findByAriaLabel(chat(), 'message').props.onChange({ target: { value: 'hello' } });
+  await nodes(chat()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(requests.find(r => r.endpoint === 'send').args.request.mentions, ['session:other']);
+});
+
+test('the composer keeps Enter as a newline and sends only on Shift+Enter outside IME composition', async t => {
+  const { child, requests } = await harness(t);
+  const chat = child('RoomChat'); chat(); await settle();
+  const field = () => findByAriaLabel(chat(), 'message');
+  const sends = () => requests.filter(r => r.endpoint === 'send').length;
+  field().props.onChange({ target: { value: 'hello' } });
+  let prevented = 0;
+  field().props.onKeyDown({ key: 'Enter', shiftKey: false, preventDefault() { prevented++; } });
+  assert.equal(prevented, 0);
+  assert.equal(sends(), 0);
+  field().props.onKeyDown({ key: 'Enter', shiftKey: true, isComposing: true, preventDefault() { prevented++; } });
+  assert.equal(prevented, 0);
+  assert.equal(sends(), 0);
+  await field().props.onKeyDown({ key: 'Enter', shiftKey: true, preventDefault() { prevented++; } });
+  await settle();
+  assert.ok(prevented >= 1);
+  assert.equal(sends(), 1);
 });
 
 test("device selection scopes history and sends to the remote host, without a local session binding", async t => {
@@ -1216,4 +1261,18 @@ test('pairing code Copy is an icon over the field and switches to Copied in plac
   assert.ok(findByAriaLabel(pair(), 'copied'), 'the icon itself reports Copied');
   const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
   assert.match(source, /\.dshChatCodeCopy \{[^}]*position: absolute; top: 8px; right: 8px;/);
+});
+
+test('the calendar reads nightly worklogs but exposes no edit controls for them', async t => {
+  const { child, responses } = await harness(t);
+  responses.teamState = { revision:1, roles:[], tasks:[], runtime:'same' };
+  responses.teamWorklogs = [{ date:'2026-01-15', title:'工作日志', summary:'3 条群消息 · 2 位参与者',
+    file:'2026-01-15-工作日志.md', readOnly:true }];
+  const chat = child('RoomChat'); tabsOf(chat()).props.onChange('agenda');
+  const calendar = child('TeamCalendar', chat); calendar(); await settle(); calendar();
+  const log = nodes(calendar()).find(n => n.type === 'details' && n.props['data-readonly'] === 'true');
+  assert.ok(log, 'the read-only worklog section is rendered');
+  assert.ok(nodes(log).some(n => n.children.includes('3 条群消息 · 2 位参与者')));
+  assert.equal(nodes(log).filter(n => n.type === 'button' || n.type === 'form').length, 0,
+    'a calendar worklog has no edit/delete controls');
 });
