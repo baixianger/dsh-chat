@@ -58,3 +58,10 @@ summary: ChatRooms 设置审计结论：Profile 管本机身份与目录，共�
 - 本机路由：Network；单台机器的增量线路：Pair 中对应机器展开。两者共享路由接口，但作用域不同。
 - 房间成员、TeamAgent 绑定、Webhook 与删除：Chat Room。
 - 搜索入口与快捷键行为：见 [SEARCH.md](SEARCH.md)。
+
+## 保存与 Copy 交互（rc.75）
+
+- 设置不再让每个分区都点一次 Save。头像选择、单选/复选、私网线路开关在改变时立即保存；文本输入在 `blur` 或 Enter 时保存，按当前值与上次已保存值判断是否真的 dirty，避免无意义请求。
+- 没有 Save、Cancel 按钮；保存成功后只在原位置显示一行 `Saved` 状态，继续编辑即清除。原来的 `Saved route settings`、单独的 `已保存` 段落等冗长成功文案不再重复出现。
+- Pair device 的本机配对码 Copy 从下方整行文字按钮改成输入框右上角的 28px 复制图标；点击后图标原地变为对勾，`aria-label/title` 变为 Copied，不再增加一行动作区。
+- 房间成员页里的头像编辑还保留显式 Save，因为它在编辑草稿头像而不是全局设置字段。

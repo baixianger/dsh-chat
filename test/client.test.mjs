@@ -406,7 +406,7 @@ test("More menu supports keyboard navigation, Escape and outside dismissal", asy
   listeners.pointerdown({target:{}}); assert.equal(menu(),undefined);
 });
 
-test('local policy saves only on submit, and the device grant editor explains the global ceiling', async t => {
+test('local policy saves each change immediately, and the device grant editor explains the global ceiling', async t => {
   const fixture = await harness(t);
   const {render, child, requests, responses} = fixture;
   findByAriaLabel(render(), 'more').props.onClick();
@@ -419,12 +419,13 @@ test('local policy saves only on submit, and the device grant editor explains th
   const invites = () => nodes(edit()).find(n=>n.props.type==='checkbox');
   assert.deepEqual(radios().map(n=>[n.props.value,n.props.checked]),[['none',false],['read',false],['send',true]]);
   assert.equal(invites().props.checked,true);
-  radios()[0].props.onChange(); invites().props.onChange(check(false));
-  assert.ok(!requests.some(r=>r.endpoint==='setLocalPolicy'));
-  await edit().props.onSubmit({preventDefault(){}});
-  assert.deepEqual(requests.find(r=>r.endpoint==='setLocalPolicy').args,{direct:'none',invites:false});
+  assert.equal(nodes(edit()).some(n=>n.type==='button' && n.children.includes('profileSave')), false, 'no separate Save button');
+  radios()[0].props.onChange(); await settle();
+  assert.deepEqual(requests.filter(r=>r.endpoint==='setLocalPolicy').at(-1).args,{direct:'none',invites:true});
+  invites().props.onChange(check(false)); await settle();
+  assert.deepEqual(requests.filter(r=>r.endpoint==='setLocalPolicy').at(-1).args,{direct:'none',invites:false});
   assert.ok(nodes(render()).some(n=>n.type==='dialog'), 'saving keeps the settings dialog open');
-  assert.ok(nodes(edit()).some(n => n.children.includes('saved')), 'the save is acknowledged in place');
+  assert.ok(nodes(edit()).some(n => n.children.includes('saved')), 'the autosave is acknowledged in place');
   responses.localPolicy={direct:'none',invites:false};
   responses.workspaceGrants=[{hostId:'mac',workspaceId:'w',access:'send'}];
   findByAriaLabel(render(), 'more').props.onClick();
@@ -488,7 +489,7 @@ test("native dialogs preserve the active direct thread, restore focus and do not
   assert.deepEqual(events, ["focus", "focus", "focus", "focus"]);
 });
 
-test("network settings require explicit save and stay independent from pairing and ticket generation", async t => {
+test("network settings autosave route changes and stay independent from pairing and ticket generation", async t => {
   const fixture = await harness(t);
   const { requests, responses, render, child } = fixture;
   responses.endpoints.endpoints[0].routes = [{ kind:"iroh",active:true }];
@@ -502,22 +503,25 @@ test("network settings require explicit save and stay independent from pairing a
   assert.equal(nodes(network()).filter(n=>n.type==="textarea").length,0);
   for (const id of ["lan", "Tailscale", "Bonjour"]) assert.equal(toggle(id).checked, false);
   assert.equal(toggle("Bonjour").disabled, true);
-  assert.equal(button(network, "saveRoutes").props.disabled, true);
-  toggle("lan").onChange(check(true));
-  toggle("Bonjour").onChange(check(true));
-  assert.equal(toggle("Bonjour").checked, true);
-  toggle("lan").onChange(check(false));
-  assert.equal(toggle("Bonjour").checked, false);
-  toggle("Tailscale").onChange(check(true));
-  assert.equal(button(network, "reloadRoutes").props.disabled, true);
-  assert.ok(!requests.some(r => r.endpoint === "configureRoutes"));
-  const flags = { lan: false, tailscale: true, bonjour: false };
-  responses.configureRoutes = { ...flags, discovered: [], local: [{ kind: "tailscale", address: "fd7a:115c:a1e0::3", port: 9229 }] };
+  assert.equal(button(network, "saveRoutes"), undefined, 'route toggles save themselves');
+  assert.equal(button(network, "reloadRoutes").props.disabled, false);
+  let flags = { lan: true, tailscale: false, bonjour: false };
+  responses.configureRoutes = { ...flags, discovered: [], local: [] };
   responses.pairCode = { ...responses.pairCode, code: "renewed" };
-  await button(network, "saveRoutes").props.onClick();
-  assert.deepEqual(requests.filter(r => r.endpoint === "configureRoutes"), [{ path: "/api/dsh-weave", endpoint: "configureRoutes", args: flags }]);
+  toggle("lan").onChange(check(true));
+  assert.equal(button(network, "reloadRoutes").props.disabled, true);
+  await settle();
+  assert.deepEqual(requests.filter(r => r.endpoint === "configureRoutes").at(-1), { path: "/api/dsh-weave", endpoint: "configureRoutes", args: flags });
+  assert.equal(toggle("lan").checked, true);
+  assert.equal(toggle("Bonjour").disabled, false);
+  flags = { lan: true, tailscale: true, bonjour: false };
+  responses.configureRoutes = { ...flags, discovered: [], local: [{ kind: "tailscale", address: "fd7a:115c:a1e0::3", port: 9229 }] };
+  toggle("Tailscale").onChange(check(true));
+  await settle();
+  assert.deepEqual(requests.filter(r => r.endpoint === "configureRoutes").at(-1).args, flags);
   assert.ok(nodes(network()).some(n => n.children.includes("Tailscale · [fd7a:115c:a1e0::3]:9229")));
-  assert.equal(button(network, "saveRoutes").props.disabled, true);
+  assert.ok(nodes(network()).some(n => n.children.includes("saved")));
+  assert.equal(button(network, "reloadRoutes").props.disabled, false);
   assert.ok(!requests.some(r=>["pairCode","ticket","trust"].includes(r.endpoint)));
   findByAriaLabel(settings(),"closeDialog").props.onClick();
   const pair = await openDevice(fixture);
@@ -768,11 +772,14 @@ test('group avatar is stable across renames and profile edits only send local fi
   const settings=child('RoomsSettings');settings();
   const edit=child('LocalProfile',settings);edit();await settle();
   findByAriaLabel(edit(),'profileAvatar 12').props.onClick();
+  await settle();
+  assert.deepEqual(requests.filter(r=>r.endpoint==='setHumanProfile').at(-1).args,{avatar:11,name:'Nora',deviceName:'Studio'});
   assert.equal(findByAriaLabel(edit(),'avatarShuffle · SuperAgent'),undefined);
   assert.ok(!nodes(edit()).some(n=>n.props['aria-label']?.startsWith('SuperAgent ')));
   nodes(edit()).find(n=>n.type==='input').props.onChange(field(' Nora W '));
-  await edit().props.onSubmit({preventDefault(){}});
-  assert.deepEqual(requests.find(r=>r.endpoint==='setHumanProfile').args,{avatar:11,name:'Nora W',deviceName:'Studio'});
+  nodes(edit()).find(n=>n.type==='input').props.onBlur();
+  await settle();
+  assert.deepEqual(requests.filter(r=>r.endpoint==='setHumanProfile').at(-1).args,{avatar:11,name:'Nora W',deviceName:'Studio'});
   assert.equal(requests.filter(r=>r.endpoint==='avatarCatalog').length,1);
   assert.ok(nodes(render()).some(n=>n.type==='dialog'), 'saving the profile keeps the settings dialog open');
   assert.ok(nodes(edit()).some(n=>n.children.includes('saved')));
@@ -1001,7 +1008,7 @@ test('the Profile section owns the editable TeamAgent root and locks it once a T
   assert.equal(input().props.value, '/srv/team-agents');
   assert.equal(input().props.disabled, false);
   input().props.onChange(field('/srv/new-team-agents'));
-  await nodes(team()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  input().props.onBlur();
   await settle();
   assert.deepEqual(requests.find(r => r.endpoint === 'setTeamAgentsDir').args, { teamAgentsDir: '/srv/new-team-agents' });
   assert.equal(input().props.value, '/srv/new-team-agents');
@@ -1131,9 +1138,35 @@ test("the pairing section edits this machine's name and keeps the dialog open af
   assert.equal(findByAriaLabel(pair(), 'hostNameLabel').props.value, 'Studio');
   assert.ok(!nodes(pair()).some(n => n.type === 'code' && String(n.children[0]).length === 64), 'no serial-like key line');
   findByAriaLabel(pair(), 'hostNameLabel').props.onChange(field('Atelier'));
-  await button(pair, 'profileSave').props.onClick();
+  findByAriaLabel(pair(), 'hostNameLabel').props.onBlur();
   await settle();
   assert.deepEqual(requests.find(r => r.path === '/api/dsh-weave' && r.endpoint === 'setHostName').args, { hostName: 'Atelier' });
   assert.ok(nodes(settings()).some(n => n.type.name === 'DeviceSettings'), 'saving keeps the dialog open');
   assert.ok(nodes(pair()).some(n => n.children.includes('saved')));
+});
+
+test('pairing code Copy is an icon over the field and switches to Copied in place', async t => {
+  const fixture = await harness(t);
+  const { child, responses } = fixture;
+  responses.pairCode = { ...responses.pairCode, code: 'fixture-code' };
+  const written = [];
+  const previousClipboard = globalThis.navigator.clipboard;
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async value => { written.push(value); } } });
+  t.after(() => {
+    if (previousClipboard === undefined) delete globalThis.navigator.clipboard;
+    else globalThis.navigator.clipboard = previousClipboard;
+  });
+  const pair = await openDevice(fixture);
+  assert.equal(findByAriaLabel(pair(), 'copy').props.type, 'button');
+  assert.equal(findByAriaLabel(pair(), 'copy').props.title, 'copy');
+  const codeBox = nodes(pair()).find(n => n.props.className === 'dshChatCodeBox');
+  assert.ok(codeBox);
+  assert.ok(nodes(codeBox).some(n => n.props['aria-label'] === 'copy'), 'the icon sits inside the pairing-code field, not in a separate action row');
+  assert.equal(button(pair, 'copy'), undefined, 'there is no text Copy button below the code');
+  await findByAriaLabel(pair(), 'copy').props.onClick();
+  await settle();
+  assert.deepEqual(written, ['fixture-code']);
+  assert.ok(findByAriaLabel(pair(), 'copied'), 'the icon itself reports Copied');
+  const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
+  assert.match(source, /\.dshChatCodeCopy \{[^}]*position: absolute; top: 8px; right: 8px;/);
 });

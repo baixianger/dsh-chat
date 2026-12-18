@@ -1,5 +1,9 @@
 # Releases
 
+## 0.1.0-rc.75 · 2026-12-18
+
+Settings save interaction cleanup. Removed the per-section Save/Cancel buttons from Profile, Local permissions, Network routes, Device name and TeamAgent directory. Discrete controls (avatar, radio/checkbox, route toggles) save immediately; text inputs save on blur or Enter; a compact Saved status appears in place until the next edit. The pairing-code Copy text button is now a copy icon at the top-right of the field that swaps to a checkmark with Copied label.
+
 ## 0.1.0-rc.74 · 2026-12-18
 
 Unified the device name and replaced the permanent Rooms search box. Weave `hostName` is now the one device name: Profile "Device name", Pair device's field, paired-machine rows, and new chat message snapshots agree; existing Profile device labels are reconciled once on startup (explicit hostName wins if present, otherwise a custom old label becomes hostName) without rewriting history. The Rooms title row now has a search icon opening a quick-search dialog; DSH's public `ctx.shortcuts` registry registers `chatrooms.search` and supplies its keycap. DSH's native `session.search` owns Mod+K (and DSH Web rejects plain Mod+K defaults), so ChatRooms uses Mod+Shift+K on supported platforms. Search supports room and shared-session matches, arrow keys, Enter, Escape, backdrop close and focus restore. See docs/SEARCH.md.
